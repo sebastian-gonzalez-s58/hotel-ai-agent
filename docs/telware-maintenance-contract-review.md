@@ -1,0 +1,5 @@
+# Telware maintenance answer contract
+
+Reviewed against agent revision fa826bc747729875e493ac1cfb05ad6198e1246c, already deployed in Telware. The captured difference covers deterministic selection of a pending maintenance question. An explicit trigger still takes precedence, and an unrecognized folio without task correlation still does not complete a question. When a reply carries a correlation from another service, it can answer the sole open maintenance question only if the existing contextual reply checks pass. Multiple maintenance questions still require disambiguation.
+
+The generated comparison has one changed source snapshot. Effective prompt messages, models, parameters, anchors, and all other snapshots are identical. All eleven maintenance unit tests passed offline, including unrelated tasks, stale correlation, ambiguous questions, unknown folios, early replies, and preservation of the guest reply. This record documents implementation review. The paired conversation gate still runs against the complete candidate.
