@@ -872,7 +872,7 @@ def _faq_knowledge_lookup_plan(
             "arguments": {
                 "offeringCode": "FAQ",
                 "query": question,
-                **({"semantic": True} if language_enabled(request) else {}),
+                "semantic": True,
                 "limit": 10,
             },
             "confidence": 1.0,
@@ -1664,7 +1664,7 @@ def _faq_service_start_plan(
     if not question:
         return None
 
-    semantic = language_enabled(request) and is_semantic_search(search_result)
+    semantic = is_semantic_search(search_result)
     grounding, usage = None, None
     stale_source = _has_stale_faq_source(request)
     if semantic and not stale_source:
@@ -1740,7 +1740,7 @@ def _faq_started_response_plan(
         return None
 
     operation_id = str(operation.get("operationId") or "").strip()
-    semantic = language_enabled(request) and is_semantic_search(search_result)
+    semantic = is_semantic_search(search_result)
     match = (restore_grounded_faq(request, search_result, _latest_capture_state(request).get("faqGrounding"))
              if semantic else _exact_faq_match(search_result))
     if _has_stale_faq_source(request):

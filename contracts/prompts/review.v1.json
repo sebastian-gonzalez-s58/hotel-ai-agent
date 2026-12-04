@@ -1,8 +1,8 @@
 {
   "version": 1,
-  "baseline_index_sha256": "d7121bbd885f97c786a2d7da2fa961dbdcc661ced8006803e4fc1eeff508081c",
-  "evidence": "docs/pending-service-cancellation-review.md",
+  "baseline_index_sha256": "924fbb72ca915e2d7aadd4c57024c1cac3090085324c229693302004a4254a6c",
+  "evidence": "docs/faq-question-answer-review.md",
   "human_approval": false,
   "reviewer": "Codex implementation review",
-  "reason": "Reviewed all nine changed snapshots. Only additive cancellation enum in effective model schemas; no prompt prose or anchors removed. Scoped pending-draft cancellation precedes web launch and generic capture. Focused agent and transactional backend tests pass. Full paired offline gate required; no live model calls claimed."
+  "reason": "Review approved answer content before FAQ handoff, independent of language metadata. Existing Sandbox changes are reflected in the snapshot. Focused regression and two synthetic model trials verify the full pool hours and the missing price fallback."
 }

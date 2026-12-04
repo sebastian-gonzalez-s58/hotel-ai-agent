@@ -219,8 +219,38 @@ class MultilingualFaqProcessTest(unittest.TestCase):
         self.assertEqual([UUID(MESSAGE_ID)], response.toolCalls[0].evidenceMessageIds)
         self.assertEqual([], response.messages)
         request.trigger.eventPayload = {}
-        legacy = _faq_knowledge_lookup_plan(request, time.perf_counter(), direct_question=True)
-        self.assertNotIn("semantic", legacy.toolCalls[0].arguments)
+        without_language_metadata = _faq_knowledge_lookup_plan(request, time.perf_counter(), direct_question=True)
+        self.assertTrue(without_language_metadata.toolCalls[0].arguments["semantic"])
+
+    @patch("app.services.faq_grounding.call_openai_json_result")
+    def test_facts_in_a_narrowly_titled_faq_can_answer_a_broader_question(self, model):
+        search = search_for("Cuales son los horarios de la alberca?")
+        source = search["matches"][0]
+        source["question"] = "¿A qué hora cierra la alberca?"
+        source["answer"] = "La alberca está abierta todos los días de 8:00 a 22:00."
+        answer = source["answer"] + " ¿Hay algo más en lo que pueda ayudarte?"
+        model.side_effect = [
+            result({**selection(answer), "supportingQuotes": ["todos los días de 8:00 a 22:00"]}),
+            result(verification()),
+        ]
+        request = request_for(search, "es-MX")
+        request.trigger.eventPayload = {}
+
+        start = plan_v2_turn(request)
+        self.assertEqual({
+            "question": search["query"],
+            "resolutionMode": "AUTOMATIC",
+            "knowledgeAnswer": source["answer"],
+            "knowledgeQuestion": source["question"],
+            "knowledgeItemId": SOURCE_ID,
+        }, start.toolCalls[0].arguments["input"])
+        for call in model.call_args_list:
+            self.assertIn(source["question"], call.args[0])
+            self.assertIn(source["answer"], call.args[0])
+        receipt, _ = start_receipt(request, start)
+        reply = plan_v2_turn(receipt).messages[0]
+        self.assertEqual("ANSWER", reply.purpose)
+        self.assertEqual(answer, reply.text)
 
     @patch("app.agents.v2_turn_planner.localize_response", side_effect=lambda request, response, started: response)
     @patch("app.services.faq_grounding.call_openai_json_result")
