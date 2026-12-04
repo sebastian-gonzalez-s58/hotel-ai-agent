@@ -143,7 +143,8 @@ def effective_prompts():
                 return stop("boundary/V2_FAQ_GROUNDING_CHECK")(prompt, **kwargs)
             return OpenAiJsonResult({"status": "ANSWERABLE", "sourceId": "SYNTHETIC-POOL", "sameSubject": True,
                 "fullyAnswers": True, "conflictingSources": False, "confidence": 1.0,
-                "supportingQuotes": ["The pool closes at 22:00."], "answer": "The pool closes at 22:00. Can I help further?"},
+                "supportingQuotes": ["The pool closes at 22:00."], "subjectEvidence": "the pool",
+                "answer": "The pool closes at 22:00. Can I help further?"},
                 OpenAiTokenUsage(), "synthetic")
         with patch.object(faq_grounding, "call_openai_json_result", side_effect=faq_reply):
             try:
