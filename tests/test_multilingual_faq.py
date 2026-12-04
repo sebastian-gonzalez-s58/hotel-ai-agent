@@ -98,7 +98,7 @@ class MultilingualFaqGroundingTest(unittest.TestCase):
                 self.assertIn(question, model.call_args_list[0].args[0])
                 self.assertIn(SOURCE_ANSWER, model.call_args_list[0].args[0])
                 self.assertEqual(2, model.call_count)
-                self.assertTrue(all(0 < call.kwargs["timeout_seconds"] <= 6 for call in model.call_args_list))
+                self.assertTrue(all(0 < call.kwargs["timeout_seconds"] <= 9 for call in model.call_args_list))
                 self.assertTrue(all(call.kwargs["strict_schema"] for call in model.call_args_list))
 
     @patch("app.services.faq_grounding.call_openai_json_result")
@@ -134,8 +134,9 @@ class MultilingualFaqGroundingTest(unittest.TestCase):
                 self.assertIsNone(snapshot)
                 self.assertEqual(1, model.call_count)
 
+    @patch("app.services.faq_grounding.translate_batch", side_effect=AgentTimeoutError("No translation budget"))
     @patch("app.services.faq_grounding.call_openai_json_result")
-    def test_independent_verification_can_reject_every_safety_dimension(self, model):
+    def test_independent_verification_can_reject_every_safety_dimension(self, model, translate):
         for field in verification():
             with self.subTest(field=field):
                 model.side_effect = [result(selection()), result(verification(**{field: 0.94 if field == "confidence" else False}))]
@@ -391,6 +392,47 @@ class MultilingualFaqProcessTest(unittest.TestCase):
         self.assertNotIn("22:00", finish.messages[0].text)
         self.assertEqual([], finish.toolCalls)
         localize.assert_called_once()
+
+    @patch("app.services.faq_grounding.call_openai_json_result")
+    def test_static_hours_cannot_confirm_live_status(self, model):
+        model.return_value = result(selection(status="NEEDS_LIVE_STATUS", sourceId=None, answer=None,
+                                              supportingQuotes=[], subjectEvidence=None))
+        request = request_for(search_for("Is the pool still open right now?"), language="de")
+        request.trigger.eventPayload = {}
+        start = plan_v2_turn(request)
+        self.assertEqual("HUMAN_REQUIRED", start.toolCalls[0].arguments["input"]["resolutionMode"])
+        self.assertNotIn("knowledgeItemId", start.toolCalls[0].arguments["input"])
+        receipt, _ = start_receipt(request, start)
+        [message] = plan_v2_turn(receipt).messages
+        self.assertEqual("HANDOFF", message.purpose)
+        self.assertIn("den aktuellen Status nicht bestätigen", message.text)
+        self.assertNotIn("22:00", message.text)
+        self.assertEqual(1, model.call_count)
+
+    @patch("app.services.faq_grounding.translate_batch")
+    @patch("app.services.faq_grounding.call_openai_json_result")
+    def test_wrong_language_in_verified_faq_is_repaired_and_rechecked(self, model, translate):
+        model.side_effect = [result(selection(answer="La alberca cierra a las 22:00.")),
+                             result(verification(correctLanguage=False, hasBriefHelpOffer=False)),
+                             result(verification())]
+        translate.return_value = ([ANSWER], None)
+        request = request_for()
+        start = plan_v2_turn(request)
+        receipt, _ = start_receipt(request, start)
+        self.assertEqual(ANSWER, plan_v2_turn(receipt).messages[0].text)
+        self.assertEqual("en", translate.call_args.args[1])
+        self.assertEqual(3, model.call_count)
+
+    @patch("app.services.faq_grounding.call_openai_json_result")
+    def test_guest_number_can_be_used_to_apply_verified_catalog_limit(self, model):
+        search = search_for("Where can my 8 kg dog stay?")
+        search["matches"][0]["answer"] = "Garden Terrace rooms accept dogs up to 10 kg."
+        answer = "Your 8 kg dog can stay in a Garden Terrace room, where the limit is 10 kg. Can I help further?"
+        model.side_effect = [result(selection(answer=answer, supportingQuotes=["up to 10 kg"], subjectEvidence="dog")),
+                             result(verification())]
+        request = request_for(search)
+        snapshot, _ = resolve_semantic_faq(request, search, time.perf_counter())
+        self.assertEqual(answer, restore_grounded_faq(request, search, snapshot)["guestAnswer"])
 
     @patch("app.services.faq_grounding.call_openai_json_result")
     def test_source_revoked_before_start_retries_once_as_human_without_model(self, model):

@@ -1,8 +1,8 @@
 {
   "version": 1,
-  "baseline_index_sha256": "266274a3317388ede8681a40b48d671df444b5e24ad55b8623eae7b422643467",
-  "evidence": "docs/faq-clarification-review.md",
+  "baseline_index_sha256": "3de17f98be63f61b91a975b6b9ac8c435980199cfc7fa65c0030ea34ecbe9ce4",
+  "evidence": "docs/faq-current-review.md",
   "human_approval": false,
   "reviewer": "Codex implementation review",
-  "reason": "Require evidence of the subject in the guest question or preceding guest message and clarify ambiguous references before starting FAQ workflows."
+  "reason": "Confirm live operational status with staff, apply the guest locale to FAQ text, and preserve independent verification of catalog answers."
 }
