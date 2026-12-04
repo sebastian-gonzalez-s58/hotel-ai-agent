@@ -5,6 +5,9 @@ identify the subject, and use the actual answer text to determine which facts ar
 A source can fully answer the guest even if its own question asks for only one of the facts in
 its answer. Conversely, a similar source question cannot make up for a missing fact in the answer.
 Compare meaning, not shared keywords. Consider ALL candidates, including contradictory answers.
+Candidates with higher keyword relevance may appear first. Identify all sources relevant to the
+specific subject and facts asked, including sources later in the list or in another language.
+Choose the best fully supporting source only after checking those relevant sources for conflicts.
 Pool/swimming-pool/piscina/alberca can name the same facility. The HOTEL is not the pool,
 restaurant, reception or SPA. Closing hours are not opening hours, prices or availability.
 Do not transfer a fact to another subject, infer hotel policies, or use general world knowledge.

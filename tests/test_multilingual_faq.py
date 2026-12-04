@@ -145,12 +145,12 @@ class MultilingualFaqGroundingTest(unittest.TestCase):
     @patch("app.services.faq_grounding.call_openai_json_result")
     def test_empty_incomplete_and_oversized_catalogs_never_call_model(self, model):
         cases = [dict(search_for(), matches=[]), dict(search_for(), candidateSetComplete=False),
-                 dict(search_for(), matches=[search_for()["matches"][0]] * 65)]
+                 dict(search_for(), matches=None)]
         too_long = search_for()
         too_long["matches"][0]["answer"] = "a" * 40001
         cases.append(too_long)
         for search in cases:
-            with self.subTest(complete=search["candidateSetComplete"], count=len(search["matches"])):
+            with self.subTest(complete=search["candidateSetComplete"], count=len(search["matches"] or [])):
                 response = plan_v2_turn(request_for(search))
                 self.assertEqual("HUMAN_REQUIRED", response.toolCalls[0].arguments["input"]["resolutionMode"])
         model.assert_not_called()
@@ -206,6 +206,31 @@ class MultilingualFaqGroundingTest(unittest.TestCase):
         snapshot, _ = resolve_semantic_faq(request_for(search), search, time.perf_counter())
         self.assertIsNone(snapshot)
         self.assertIn("20:00", model.call_args_list[1].args[0])
+
+    @patch("app.services.faq_grounding.call_openai_json_result")
+    def test_hundred_sources_remain_available_for_selection_and_conflict_detection(self, model):
+        search = search_for()
+        search["matches"].extend({
+            "catalogItemId": str(uuid4()), "question": f"Hotel topic {index}?",
+            "answer": f"Hotel information for topic {index}.",
+        } for index in range(98))
+        late_source = {"catalogItemId": str(uuid4()), "question": "プールは何時に閉まりますか？",
+                       "answer": "プールは毎日20:00に閉まります。"}
+        search["matches"].append(late_source)
+        model.side_effect = [result(selection()), result(verification(noConflictingSources=False))]
+
+        answer, _ = resolve_semantic_faq(request_for(search), search, time.perf_counter())
+
+        self.assertIsNone(answer)
+        self.assertEqual(2, model.call_count)
+        for call in model.call_args_list:
+            self.assertIn(late_source["catalogItemId"], call.args[0])
+            self.assertIn(late_source["answer"], call.args[0])
+
+        search["matches"][-1]["answer"] = "プールは毎日22:00に閉まります。"
+        model.side_effect = [result(selection()), result(verification())]
+        answer, _ = resolve_semantic_faq(request_for(search), search, time.perf_counter())
+        self.assertEqual(SOURCE_ID, answer["catalogItemId"])
 
 
 class MultilingualFaqProcessTest(unittest.TestCase):

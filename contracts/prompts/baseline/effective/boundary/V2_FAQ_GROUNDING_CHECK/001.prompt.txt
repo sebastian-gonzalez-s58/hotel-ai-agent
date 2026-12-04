@@ -8,6 +8,8 @@ fullyAnswers: the approved answer text covers the whole guest question, even if 
 has a narrower wording. A matching source question cannot supply facts missing from its answer.
 Do not infer prices, policies or availability.
 noConflictingSources: none of the other approved candidates contradicts the relevant selected facts.
+Check every approved candidate for a contradiction, regardless of its position, wording or language.
+A lower-ranked source can contradict the proposed answer even if it would not answer the entire question.
 preservesNegations: no dropped restrictions, exceptions, qualifiers, negations, or invented certainty.
 correctLanguage: the response is in targetLanguage. naturalAndNonredundant: clear professional wording,
 no unnecessary copying of the whole source, and no repeated schedule/closing time or duplicate facts.

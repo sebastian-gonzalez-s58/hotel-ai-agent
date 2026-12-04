@@ -1,8 +1,8 @@
 {
   "version": 1,
-  "baseline_index_sha256": "924fbb72ca915e2d7aadd4c57024c1cac3090085324c229693302004a4254a6c",
-  "evidence": "docs/faq-question-answer-review.md",
+  "baseline_index_sha256": "5cf7c99eefb21129f5033236c53c149b06fe6ce50c682f92509b11f7d9f751a1",
+  "evidence": "docs/faq-catalog-relevance-review.md",
   "human_approval": false,
   "reviewer": "Codex implementation review",
-  "reason": "Review approved answer content before FAQ handoff, independent of language metadata. Existing Sandbox changes are reflected in the snapshot. Focused regression and two synthetic model trials verify the full pool hours and the missing price fallback."
+  "reason": "Keep every approved FAQ under the text budget available during selection and independent verification, even if it ranks low or uses another language."
 }

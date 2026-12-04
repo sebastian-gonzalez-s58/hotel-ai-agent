@@ -16,6 +16,8 @@ from app.services.openai_client import call_openai_json_result
 
 
 logger = logging.getLogger("chatbotinn-agent.faq-grounding")
+MAX_CANDIDATE_CHARACTERS = 40_000
+SOURCE_FIELD_OVERHEAD = 40
 
 
 class FaqSelection(BaseModel):
@@ -51,9 +53,10 @@ def _sources(search):
     if search.get("candidateSetComplete") is not True:
         raise ValueError("INCOMPLETE_CANDIDATE_SET")
     matches = search.get("matches")
-    if not isinstance(matches, list) or len(matches) > 64:
+    if not isinstance(matches, list):
         raise ValueError("INVALID_CANDIDATE_SET")
     sources = {}
+    characters = 0
     for match in matches:
         if not isinstance(match, dict) or any(not isinstance(match.get(key), str) or not match[key].strip()
                                                for key in ("catalogItemId", "question", "answer")):
@@ -62,9 +65,11 @@ def _sources(search):
         if source["catalogItemId"] in sources:
             if sources[source["catalogItemId"]] != source:
                 raise ValueError("CONFLICTING_SOURCE_ID")
+            continue
+        characters += SOURCE_FIELD_OVERHEAD + sum(len(value) for value in source.values())
+        if characters > MAX_CANDIDATE_CHARACTERS:
+            raise ValueError("CANDIDATE_SET_TOO_LARGE")
         sources[source["catalogItemId"]] = source
-    if sum(len(item["question"]) + len(item["answer"]) for item in sources.values()) > 40000:
-        raise ValueError("CANDIDATE_SET_TOO_LARGE")
     return sources
 
 
@@ -102,6 +107,9 @@ identify the subject, and use the actual answer text to determine which facts ar
 A source can fully answer the guest even if its own question asks for only one of the facts in
 its answer. Conversely, a similar source question cannot make up for a missing fact in the answer.
 Compare meaning, not shared keywords. Consider ALL candidates, including contradictory answers.
+Candidates with higher keyword relevance may appear first. Identify all sources relevant to the
+specific subject and facts asked, including sources later in the list or in another language.
+Choose the best fully supporting source only after checking those relevant sources for conflicts.
 Pool/swimming-pool/piscina/alberca can name the same facility. The HOTEL is not the pool,
 restaurant, reception or SPA. Closing hours are not opening hours, prices or availability.
 Do not transfer a fact to another subject, infer hotel policies, or use general world knowledge.
@@ -145,14 +153,18 @@ fullyAnswers: the approved answer text covers the whole guest question, even if 
 has a narrower wording. A matching source question cannot supply facts missing from its answer.
 Do not infer prices, policies or availability.
 noConflictingSources: none of the other approved candidates contradicts the relevant selected facts.
+Check every approved candidate for a contradiction, regardless of its position, wording or language.
+A lower-ranked source can contradict the proposed answer even if it would not answer the entire question.
 preservesNegations: no dropped restrictions, exceptions, qualifiers, negations, or invented certainty.
 correctLanguage: the response is in targetLanguage. naturalAndNonredundant: clear professional wording,
 no unnecessary copying of the whole source, and no repeated schedule/closing time or duplicate facts.
 hasBriefHelpOffer: ends with ONE short natural offer of further help in targetLanguage.
 Use false and low confidence when uncertain. Return only the verification schema.\n""" + json.dumps(verification_context, ensure_ascii=False)
         verified = _call(verification_prompt, "V2_FAQ_GROUNDING_CHECK", FaqVerification, started_at, usage)
-        checks = verified.model_dump(exclude={"confidence"})
-        if not all(checks.values()) or verified.confidence < 0.95:
+        failed_checks = [name for name, passed in verified.model_dump(exclude={"confidence"}).items() if not passed]
+        if failed_checks or verified.confidence < 0.95:
+            logger.info("FAQ verification declined. turn_id=%s failed_checks=%s confidence=%s",
+                        request.agentTurnId, failed_checks, verified.confidence)
             raise ValueError("GROUNDING_CHECK_FAILED")
         logger.info("FAQ semantically verified. turn_id=%s source_id=%s", request.agentTurnId, selected.sourceId)
         return {"version": 1, "catalogItemId": selected.sourceId, "sourceFingerprint": _fingerprint(request, search, source),
