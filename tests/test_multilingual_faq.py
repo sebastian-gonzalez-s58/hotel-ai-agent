@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
+from app.agents.v2_scope_router import ScopeDecision
 from app.agents.v2_turn_planner import plan_v2_turn, _faq_knowledge_lookup_plan
 from app.core.config import settings
 from app.core.errors import AgentDependencyError, AgentModelError, AgentTimeoutError
@@ -47,7 +48,7 @@ def request_for(search=None, language="en"):
 def selection(answer=ANSWER, **changes):
     return {"status": "ANSWERABLE", "sourceId": SOURCE_ID, "sameSubject": True,
             "fullyAnswers": True, "conflictingSources": False, "confidence": 0.98,
-            "supportingQuotes": ["22:00"], "answer": answer, **changes}
+            "supportingQuotes": ["22:00"], "answer": answer, "subjectEvidence": "pool", **changes}
 
 
 def verification(**changes):
@@ -105,7 +106,7 @@ class MultilingualFaqGroundingTest(unittest.TestCase):
         cases = [
             ("When does the HOTEL close?", {"sameSubject": False}),
             ("When does the pool close and what does admission cost?", {"fullyAnswers": False}),
-            ("When does it close?", {"status": "AMBIGUOUS"}),
+            ("Is the pool open on holidays?", {"status": "AMBIGUOUS"}),
             ("When does the pool close?", {"conflictingSources": True}),
             ("Is the restaurant available?", {"status": "NO_MATCH"}),
             ("When does the pool close?", {"confidence": 0.89}),
@@ -234,6 +235,74 @@ class MultilingualFaqGroundingTest(unittest.TestCase):
 
 
 class MultilingualFaqProcessTest(unittest.TestCase):
+    @patch("app.agents.v2_turn_planner.localize_response", side_effect=lambda request, response, started: response)
+    @patch("app.services.faq_grounding.call_openai_json_result")
+    def test_missing_reference_asks_before_search_or_start(self, model, localize):
+        for question, locale in (
+            ("¿A qué hora cierra?", "es-MX"), ("when does it close???", "en"),
+            ("what time is it open? 😵", "en"), ("a ke ora abren", "es-MX"),
+            ("c combien stp", "fr"), ("何時まで？", "ja"),
+        ):
+            with self.subTest(question=question):
+                request = request_for(search_for(question), locale)
+                response = plan_v2_turn(request)
+                self.assertEqual([], response.toolCalls)
+                self.assertEqual("CLARIFICATION", response.messages[0].purpose)
+                request.previousToolResults = []
+                response = _faq_knowledge_lookup_plan(request, time.perf_counter(), direct_question=True)
+                self.assertEqual([], response.toolCalls)
+                self.assertEqual("CLARIFICATION", response.messages[0].purpose)
+        model.assert_not_called()
+
+    @patch("app.services.faq_grounding.call_openai_json_result")
+    def test_recent_guest_topic_can_resolve_a_vague_followup(self, model):
+        request = request_for(search_for("When does it close?"))
+        latest = request.conversation.recentMessages[0]
+        request.conversation.recentMessages.insert(0, latest.model_copy(update={
+            "messageId": uuid4(), "text": "I'd like to use the pool.",
+        }))
+        model.side_effect = [result(selection()), result(verification())]
+        response = plan_v2_turn(request)
+        self.assertEqual("AUTOMATIC", response.toolCalls[0].arguments["input"]["resolutionMode"])
+        for call in model.call_args_list:
+            self.assertIn("I'd like to use the pool.", call.args[0])
+
+    @patch("app.services.faq_grounding.call_openai_json_result")
+    def test_catalog_text_cannot_supply_a_missing_context_reference(self, model):
+        request = request_for(search_for("When does it close?"))
+        latest = request.conversation.recentMessages[0]
+        request.conversation.recentMessages.insert(0, latest.model_copy(update={
+            "messageId": uuid4(), "text": "Thank you.",
+        }))
+        model.return_value = result(selection())
+        response = plan_v2_turn(request)
+        self.assertEqual([], response.toolCalls)
+        self.assertEqual("CLARIFICATION", response.messages[0].purpose)
+        model.assert_called_once()
+
+    @patch("app.agents.v2_turn_planner.classify_hotel_scope")
+    def test_short_reference_reply_resumes_the_original_question(self, classify):
+        request = request_for(search_for("¿A qué hora cierra?"), "es-MX")
+        request.previousToolResults = []
+        clarification = _faq_knowledge_lookup_plan(request, time.perf_counter(), direct_question=True)
+        request.conversation.summary = clarification.updatedConversationSummary
+        previous = request.conversation.recentMessages[0]
+        reply_id = uuid4()
+        request.conversation.recentMessages.append(previous.model_copy(update={
+            "messageId": reply_id, "text": "La alberca",
+        }))
+        request.trigger.messageId = reply_id
+        classify.return_value = (ScopeDecision(kind="CONTEXT_REPLY", offeringCode="FAQ",
+            relevantText="La alberca", hasRequestDetails=True, containsUnrelatedTopic=False, confidence=0.99),
+            OpenAiTokenUsage())
+
+        response = plan_v2_turn(request)
+
+        [lookup] = response.toolCalls
+        self.assertEqual("SEARCH_KNOWLEDGE", lookup.toolName)
+        self.assertEqual("¿A qué hora cierra? La alberca", lookup.arguments["query"])
+        self.assertEqual([reply_id], lookup.evidenceMessageIds)
+
     def test_lookup_negotiates_semantic_mode_without_rewriting_guest_question(self):
         request = request_for(search_for("プールは何時に閉まりますか？"), "ja")
         request.previousToolResults = []

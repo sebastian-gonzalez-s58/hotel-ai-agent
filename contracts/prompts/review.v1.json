@@ -1,8 +1,8 @@
 {
   "version": 1,
-  "baseline_index_sha256": "5cf7c99eefb21129f5033236c53c149b06fe6ce50c682f92509b11f7d9f751a1",
-  "evidence": "docs/faq-catalog-relevance-review.md",
+  "baseline_index_sha256": "266274a3317388ede8681a40b48d671df444b5e24ad55b8623eae7b422643467",
+  "evidence": "docs/faq-clarification-review.md",
   "human_approval": false,
   "reviewer": "Codex implementation review",
-  "reason": "Keep every approved FAQ under the text budget available during selection and independent verification, even if it ranks low or uses another language."
+  "reason": "Require evidence of the subject in the guest question or preceding guest message and clarify ambiguous references before starting FAQ workflows."
 }

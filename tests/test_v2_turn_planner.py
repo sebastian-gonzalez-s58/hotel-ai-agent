@@ -1314,7 +1314,7 @@ class V2TurnPlannerTest(unittest.TestCase):
             "toolName": "SEARCH_KNOWLEDGE",
             "status": "SUCCEEDED",
             "result": {
-                "query": "¿A qué hora cierra?",
+                "query": "¿A qué hora cierra la alberca los domingos?",
                 "matchStatus": "AMBIGUOUS",
                 "confidence": 0.6,
                 "matches": [{
