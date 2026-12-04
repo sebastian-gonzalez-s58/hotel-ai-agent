@@ -50,7 +50,8 @@
           "ANSWERABLE",
           "NO_MATCH",
           "AMBIGUOUS",
-          "NEEDS_CLARIFICATION"
+          "NEEDS_CLARIFICATION",
+          "NEEDS_LIVE_STATUS"
         ],
         "title": "Status",
         "type": "string"

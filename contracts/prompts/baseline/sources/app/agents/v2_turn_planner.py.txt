@@ -33,7 +33,7 @@ from app.services.localized_content import localize_response, template, catalog_
 from app.services.catalog_selection import pending_catalog_selection, ordered_capture_fields as _ordered_guest_capture_fields
 from app.services.catalog_orders import (catalog_for, normalize_order, pending_choice, apply_choice,
                                          clarification as catalog_clarification)
-from app.services.faq_grounding import (NEEDS_REFERENCE, faq_question_needs_reference, is_semantic_search,
+from app.services.faq_grounding import (NEEDS_LIVE_STATUS, NEEDS_REFERENCE, faq_question_needs_reference, is_semantic_search,
                                         previous_faq_guest_message, resolve_semantic_faq, restore_grounded_faq)
 from app.services.input_understanding import (
     understanding_turn, understanding_enabled, record_scope_action, semantic_action, semantic_action_offering, understand_order,
@@ -76,6 +76,15 @@ def _plan_v2_turn(request: AgentTurnRequest) -> AgentTurnResponse:
         response = _faq_knowledge_lookup_plan(request, started_at, direct_question=True, clarified_question=followup)
         if response is not None:
             return response
+    if (selected and not cancellation and request.trigger.type == "INBOUND_MESSAGE" and not request.previousToolResults
+            and not latest.interactionReplyId and latest.text.rstrip().endswith(("?", "？", "؟"))
+            and selected[0].guestExperience in {"WEB_BOOKING", "WEB_ORDER"}):
+        locale = request.guest.preferredLanguage
+        response = _deterministic_turn_response(request, started_at, disposition="RESPONSE_READY", messages=[{
+            "purpose": "CLARIFICATION", "text": template("faq.clarify_service", locale), "language": locale,
+            "operationIds": [], "conversationTaskIds": [],
+        }], updated_summary=request.conversation.summary)
+        return localize_response(request, response, started_at)
     web_order = cancellation or plan_guest_order_session(request, latest, _latest_capture_state(request),
                                         selected_code=selected[0].offeringCode if selected else None)
     if web_order is None:
@@ -922,12 +931,13 @@ def _faq_reference_clarification(request, question, started_at, usage=None):
     if latest is not None:
         state = {**state, "faqClarification": {"question": question[:1000], "messageId": str(latest.messageId)}}
     locale = request.guest.preferredLanguage
-    return _deterministic_turn_response(
+    response = _deterministic_turn_response(
         request, started_at, disposition="RESPONSE_READY", usage=usage,
         messages=[{"purpose": "CLARIFICATION", "text": template("faq.clarify_reference", locale),
                    "language": locale, "operationIds": [], "conversationTaskIds": []}],
         updated_summary=json.dumps(state, ensure_ascii=False),
     )
+    return response if language_enabled(request) else localize_response(request, response, started_at)
 
 
 def _faq_reference_followup(request):
@@ -1799,7 +1809,7 @@ def _faq_started_response_plan(
              if semantic else _exact_faq_match(search_result))
     if _has_stale_faq_source(request):
         match = None
-    spanish = request.guest.preferredLanguage.lower().startswith("es")
+    locale = request.guest.preferredLanguage
     if match is not None:
         text = match["guestAnswer"] if semantic else _compose_known_faq_answer(
             str(search_result.get("query") or ""),
@@ -1808,13 +1818,9 @@ def _faq_started_response_plan(
         )
         purpose = "ANSWER"
     else:
-        text = (
-            "Para darte una respuesta precisa, el equipo del hotel revisará tu consulta "
-            "y te responderá por este chat. Puedes seguir usando nuestros servicios mientras tanto."
-            if spanish
-            else "To give you an accurate answer, the hotel team will review your question "
-            "and reply here in this chat. You can continue using our services in the meantime."
-        )
+        grounding = _latest_capture_state(request).get("faqGrounding") or {}
+        key = "faq.handoff_live_status" if grounding.get("status") == NEEDS_LIVE_STATUS else "faq.handoff"
+        text = template(key, locale)
         purpose = "HANDOFF"
 
     payload = _normalize_response_envelope(request, {
@@ -1831,7 +1837,8 @@ def _faq_started_response_plan(
         "updatedConversationSummary": "{}",
         "warnings": [],
     })
-    return _zero_usage_response(request, payload, started_at)
+    response = _zero_usage_response(request, payload, started_at)
+    return localize_response(request, response, started_at) if match is None and not language_enabled(request) else response
 
 
 def _zero_usage_response(
