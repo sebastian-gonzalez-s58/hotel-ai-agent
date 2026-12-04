@@ -82,6 +82,7 @@
             "supportingQuotes": [
               "La alberca cierra a las 22:00."
             ],
+            "subjectEvidence": "the pool",
             "answer": "The pool closes at 22:00. Can I help you with anything else?"
           }
         },

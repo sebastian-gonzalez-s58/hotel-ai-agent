@@ -49,10 +49,24 @@
         "enum": [
           "ANSWERABLE",
           "NO_MATCH",
-          "AMBIGUOUS"
+          "AMBIGUOUS",
+          "NEEDS_CLARIFICATION",
+          "NEEDS_LIVE_STATUS"
         ],
         "title": "Status",
         "type": "string"
+      },
+      "subjectEvidence": {
+        "anyOf": [
+          {
+            "maxLength": 160,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Subjectevidence"
       },
       "supportingQuotes": {
         "items": {
@@ -73,7 +87,8 @@
       "conflictingSources",
       "confidence",
       "supportingQuotes",
-      "answer"
+      "answer",
+      "subjectEvidence"
     ],
     "title": "FaqSelection",
     "type": "object"

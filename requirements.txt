@@ -1,4 +1,6 @@
-fastapi
+fastapi==0.165.0
+# FastAPI 0.165 uses the OpenTelemetry logger signature removed in 1.46.
+opentelemetry-api==1.45.2
 uvicorn[standard]
 gunicorn
 pydantic

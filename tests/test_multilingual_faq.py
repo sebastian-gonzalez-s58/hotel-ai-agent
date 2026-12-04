@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
+from app.agents.v2_scope_router import ScopeDecision
 from app.agents.v2_turn_planner import plan_v2_turn, _faq_knowledge_lookup_plan
 from app.core.config import settings
 from app.core.errors import AgentDependencyError, AgentModelError, AgentTimeoutError
@@ -47,7 +48,7 @@ def request_for(search=None, language="en"):
 def selection(answer=ANSWER, **changes):
     return {"status": "ANSWERABLE", "sourceId": SOURCE_ID, "sameSubject": True,
             "fullyAnswers": True, "conflictingSources": False, "confidence": 0.98,
-            "supportingQuotes": ["22:00"], "answer": answer, **changes}
+            "supportingQuotes": ["22:00"], "answer": answer, "subjectEvidence": "pool", **changes}
 
 
 def verification(**changes):
@@ -97,7 +98,7 @@ class MultilingualFaqGroundingTest(unittest.TestCase):
                 self.assertIn(question, model.call_args_list[0].args[0])
                 self.assertIn(SOURCE_ANSWER, model.call_args_list[0].args[0])
                 self.assertEqual(2, model.call_count)
-                self.assertTrue(all(0 < call.kwargs["timeout_seconds"] <= 6 for call in model.call_args_list))
+                self.assertTrue(all(0 < call.kwargs["timeout_seconds"] <= 9 for call in model.call_args_list))
                 self.assertTrue(all(call.kwargs["strict_schema"] for call in model.call_args_list))
 
     @patch("app.services.faq_grounding.call_openai_json_result")
@@ -105,7 +106,7 @@ class MultilingualFaqGroundingTest(unittest.TestCase):
         cases = [
             ("When does the HOTEL close?", {"sameSubject": False}),
             ("When does the pool close and what does admission cost?", {"fullyAnswers": False}),
-            ("When does it close?", {"status": "AMBIGUOUS"}),
+            ("Is the pool open on holidays?", {"status": "AMBIGUOUS"}),
             ("When does the pool close?", {"conflictingSources": True}),
             ("Is the restaurant available?", {"status": "NO_MATCH"}),
             ("When does the pool close?", {"confidence": 0.89}),
@@ -133,8 +134,9 @@ class MultilingualFaqGroundingTest(unittest.TestCase):
                 self.assertIsNone(snapshot)
                 self.assertEqual(1, model.call_count)
 
+    @patch("app.services.faq_grounding.translate_batch", side_effect=AgentTimeoutError("No translation budget"))
     @patch("app.services.faq_grounding.call_openai_json_result")
-    def test_independent_verification_can_reject_every_safety_dimension(self, model):
+    def test_independent_verification_can_reject_every_safety_dimension(self, model, translate):
         for field in verification():
             with self.subTest(field=field):
                 model.side_effect = [result(selection()), result(verification(**{field: 0.94 if field == "confidence" else False}))]
@@ -145,12 +147,12 @@ class MultilingualFaqGroundingTest(unittest.TestCase):
     @patch("app.services.faq_grounding.call_openai_json_result")
     def test_empty_incomplete_and_oversized_catalogs_never_call_model(self, model):
         cases = [dict(search_for(), matches=[]), dict(search_for(), candidateSetComplete=False),
-                 dict(search_for(), matches=[search_for()["matches"][0]] * 65)]
+                 dict(search_for(), matches=None)]
         too_long = search_for()
         too_long["matches"][0]["answer"] = "a" * 40001
         cases.append(too_long)
         for search in cases:
-            with self.subTest(complete=search["candidateSetComplete"], count=len(search["matches"])):
+            with self.subTest(complete=search["candidateSetComplete"], count=len(search["matches"] or [])):
                 response = plan_v2_turn(request_for(search))
                 self.assertEqual("HUMAN_REQUIRED", response.toolCalls[0].arguments["input"]["resolutionMode"])
         model.assert_not_called()
@@ -207,8 +209,101 @@ class MultilingualFaqGroundingTest(unittest.TestCase):
         self.assertIsNone(snapshot)
         self.assertIn("20:00", model.call_args_list[1].args[0])
 
+    @patch("app.services.faq_grounding.call_openai_json_result")
+    def test_hundred_sources_remain_available_for_selection_and_conflict_detection(self, model):
+        search = search_for()
+        search["matches"].extend({
+            "catalogItemId": str(uuid4()), "question": f"Hotel topic {index}?",
+            "answer": f"Hotel information for topic {index}.",
+        } for index in range(98))
+        late_source = {"catalogItemId": str(uuid4()), "question": "プールは何時に閉まりますか？",
+                       "answer": "プールは毎日20:00に閉まります。"}
+        search["matches"].append(late_source)
+        model.side_effect = [result(selection()), result(verification(noConflictingSources=False))]
+
+        answer, _ = resolve_semantic_faq(request_for(search), search, time.perf_counter())
+
+        self.assertIsNone(answer)
+        self.assertEqual(2, model.call_count)
+        for call in model.call_args_list:
+            self.assertIn(late_source["catalogItemId"], call.args[0])
+            self.assertIn(late_source["answer"], call.args[0])
+
+        search["matches"][-1]["answer"] = "プールは毎日22:00に閉まります。"
+        model.side_effect = [result(selection()), result(verification())]
+        answer, _ = resolve_semantic_faq(request_for(search), search, time.perf_counter())
+        self.assertEqual(SOURCE_ID, answer["catalogItemId"])
+
 
 class MultilingualFaqProcessTest(unittest.TestCase):
+    @patch("app.agents.v2_turn_planner.localize_response", side_effect=lambda request, response, started: response)
+    @patch("app.services.faq_grounding.call_openai_json_result")
+    def test_missing_reference_asks_before_search_or_start(self, model, localize):
+        for question, locale in (
+            ("¿A qué hora cierra?", "es-MX"), ("when does it close???", "en"),
+            ("what time is it open? 😵", "en"), ("a ke ora abren", "es-MX"),
+            ("c combien stp", "fr"), ("何時まで？", "ja"),
+        ):
+            with self.subTest(question=question):
+                request = request_for(search_for(question), locale)
+                response = plan_v2_turn(request)
+                self.assertEqual([], response.toolCalls)
+                self.assertEqual("CLARIFICATION", response.messages[0].purpose)
+                request.previousToolResults = []
+                response = _faq_knowledge_lookup_plan(request, time.perf_counter(), direct_question=True)
+                self.assertEqual([], response.toolCalls)
+                self.assertEqual("CLARIFICATION", response.messages[0].purpose)
+        model.assert_not_called()
+
+    @patch("app.services.faq_grounding.call_openai_json_result")
+    def test_recent_guest_topic_can_resolve_a_vague_followup(self, model):
+        request = request_for(search_for("When does it close?"))
+        latest = request.conversation.recentMessages[0]
+        request.conversation.recentMessages.insert(0, latest.model_copy(update={
+            "messageId": uuid4(), "text": "I'd like to use the pool.",
+        }))
+        model.side_effect = [result(selection()), result(verification())]
+        response = plan_v2_turn(request)
+        self.assertEqual("AUTOMATIC", response.toolCalls[0].arguments["input"]["resolutionMode"])
+        for call in model.call_args_list:
+            self.assertIn("I'd like to use the pool.", call.args[0])
+
+    @patch("app.services.faq_grounding.call_openai_json_result")
+    def test_catalog_text_cannot_supply_a_missing_context_reference(self, model):
+        request = request_for(search_for("When does it close?"))
+        latest = request.conversation.recentMessages[0]
+        request.conversation.recentMessages.insert(0, latest.model_copy(update={
+            "messageId": uuid4(), "text": "Thank you.",
+        }))
+        model.return_value = result(selection())
+        response = plan_v2_turn(request)
+        self.assertEqual([], response.toolCalls)
+        self.assertEqual("CLARIFICATION", response.messages[0].purpose)
+        model.assert_called_once()
+
+    @patch("app.agents.v2_turn_planner.classify_hotel_scope")
+    def test_short_reference_reply_resumes_the_original_question(self, classify):
+        request = request_for(search_for("¿A qué hora cierra?"), "es-MX")
+        request.previousToolResults = []
+        clarification = _faq_knowledge_lookup_plan(request, time.perf_counter(), direct_question=True)
+        request.conversation.summary = clarification.updatedConversationSummary
+        previous = request.conversation.recentMessages[0]
+        reply_id = uuid4()
+        request.conversation.recentMessages.append(previous.model_copy(update={
+            "messageId": reply_id, "text": "La alberca",
+        }))
+        request.trigger.messageId = reply_id
+        classify.return_value = (ScopeDecision(kind="CONTEXT_REPLY", offeringCode="FAQ",
+            relevantText="La alberca", hasRequestDetails=True, containsUnrelatedTopic=False, confidence=0.99),
+            OpenAiTokenUsage())
+
+        response = plan_v2_turn(request)
+
+        [lookup] = response.toolCalls
+        self.assertEqual("SEARCH_KNOWLEDGE", lookup.toolName)
+        self.assertEqual("¿A qué hora cierra? La alberca", lookup.arguments["query"])
+        self.assertEqual([reply_id], lookup.evidenceMessageIds)
+
     def test_lookup_negotiates_semantic_mode_without_rewriting_guest_question(self):
         request = request_for(search_for("プールは何時に閉まりますか？"), "ja")
         request.previousToolResults = []
@@ -219,8 +314,38 @@ class MultilingualFaqProcessTest(unittest.TestCase):
         self.assertEqual([UUID(MESSAGE_ID)], response.toolCalls[0].evidenceMessageIds)
         self.assertEqual([], response.messages)
         request.trigger.eventPayload = {}
-        legacy = _faq_knowledge_lookup_plan(request, time.perf_counter(), direct_question=True)
-        self.assertNotIn("semantic", legacy.toolCalls[0].arguments)
+        without_language_metadata = _faq_knowledge_lookup_plan(request, time.perf_counter(), direct_question=True)
+        self.assertTrue(without_language_metadata.toolCalls[0].arguments["semantic"])
+
+    @patch("app.services.faq_grounding.call_openai_json_result")
+    def test_facts_in_a_narrowly_titled_faq_can_answer_a_broader_question(self, model):
+        search = search_for("Cuales son los horarios de la alberca?")
+        source = search["matches"][0]
+        source["question"] = "¿A qué hora cierra la alberca?"
+        source["answer"] = "La alberca está abierta todos los días de 8:00 a 22:00."
+        answer = source["answer"] + " ¿Hay algo más en lo que pueda ayudarte?"
+        model.side_effect = [
+            result({**selection(answer), "supportingQuotes": ["todos los días de 8:00 a 22:00"]}),
+            result(verification()),
+        ]
+        request = request_for(search, "es-MX")
+        request.trigger.eventPayload = {}
+
+        start = plan_v2_turn(request)
+        self.assertEqual({
+            "question": search["query"],
+            "resolutionMode": "AUTOMATIC",
+            "knowledgeAnswer": source["answer"],
+            "knowledgeQuestion": source["question"],
+            "knowledgeItemId": SOURCE_ID,
+        }, start.toolCalls[0].arguments["input"])
+        for call in model.call_args_list:
+            self.assertIn(source["question"], call.args[0])
+            self.assertIn(source["answer"], call.args[0])
+        receipt, _ = start_receipt(request, start)
+        reply = plan_v2_turn(receipt).messages[0]
+        self.assertEqual("ANSWER", reply.purpose)
+        self.assertEqual(answer, reply.text)
 
     @patch("app.agents.v2_turn_planner.localize_response", side_effect=lambda request, response, started: response)
     @patch("app.services.faq_grounding.call_openai_json_result")
@@ -267,6 +392,47 @@ class MultilingualFaqProcessTest(unittest.TestCase):
         self.assertNotIn("22:00", finish.messages[0].text)
         self.assertEqual([], finish.toolCalls)
         localize.assert_called_once()
+
+    @patch("app.services.faq_grounding.call_openai_json_result")
+    def test_static_hours_cannot_confirm_live_status(self, model):
+        model.return_value = result(selection(status="NEEDS_LIVE_STATUS", sourceId=None, answer=None,
+                                              supportingQuotes=[], subjectEvidence=None))
+        request = request_for(search_for("Is the pool still open right now?"), language="de")
+        request.trigger.eventPayload = {}
+        start = plan_v2_turn(request)
+        self.assertEqual("HUMAN_REQUIRED", start.toolCalls[0].arguments["input"]["resolutionMode"])
+        self.assertNotIn("knowledgeItemId", start.toolCalls[0].arguments["input"])
+        receipt, _ = start_receipt(request, start)
+        [message] = plan_v2_turn(receipt).messages
+        self.assertEqual("HANDOFF", message.purpose)
+        self.assertIn("den aktuellen Status nicht bestätigen", message.text)
+        self.assertNotIn("22:00", message.text)
+        self.assertEqual(1, model.call_count)
+
+    @patch("app.services.faq_grounding.translate_batch")
+    @patch("app.services.faq_grounding.call_openai_json_result")
+    def test_wrong_language_in_verified_faq_is_repaired_and_rechecked(self, model, translate):
+        model.side_effect = [result(selection(answer="La alberca cierra a las 22:00.")),
+                             result(verification(correctLanguage=False, hasBriefHelpOffer=False)),
+                             result(verification())]
+        translate.return_value = ([ANSWER], None)
+        request = request_for()
+        start = plan_v2_turn(request)
+        receipt, _ = start_receipt(request, start)
+        self.assertEqual(ANSWER, plan_v2_turn(receipt).messages[0].text)
+        self.assertEqual("en", translate.call_args.args[1])
+        self.assertEqual(3, model.call_count)
+
+    @patch("app.services.faq_grounding.call_openai_json_result")
+    def test_guest_number_can_be_used_to_apply_verified_catalog_limit(self, model):
+        search = search_for("Where can my 8 kg dog stay?")
+        search["matches"][0]["answer"] = "Garden Terrace rooms accept dogs up to 10 kg."
+        answer = "Your 8 kg dog can stay in a Garden Terrace room, where the limit is 10 kg. Can I help further?"
+        model.side_effect = [result(selection(answer=answer, supportingQuotes=["up to 10 kg"], subjectEvidence="dog")),
+                             result(verification())]
+        request = request_for(search)
+        snapshot, _ = resolve_semantic_faq(request, search, time.perf_counter())
+        self.assertEqual(answer, restore_grounded_faq(request, search, snapshot)["guestAnswer"])
 
     @patch("app.services.faq_grounding.call_openai_json_result")
     def test_source_revoked_before_start_retries_once_as_human_without_model(self, model):

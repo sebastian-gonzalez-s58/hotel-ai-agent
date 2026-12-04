@@ -33,7 +33,8 @@ from app.services.localized_content import localize_response, template, catalog_
 from app.services.catalog_selection import pending_catalog_selection, ordered_capture_fields as _ordered_guest_capture_fields
 from app.services.catalog_orders import (catalog_for, normalize_order, pending_choice, apply_choice,
                                          clarification as catalog_clarification)
-from app.services.faq_grounding import is_semantic_search, resolve_semantic_faq, restore_grounded_faq
+from app.services.faq_grounding import (NEEDS_LIVE_STATUS, NEEDS_REFERENCE, faq_question_needs_reference, is_semantic_search,
+                                        previous_faq_guest_message, resolve_semantic_faq, restore_grounded_faq)
 from app.services.input_understanding import (
     understanding_turn, understanding_enabled, record_scope_action, semantic_action, semantic_action_offering, understand_order,
     order_understanding_issue, order_understanding_failed,
@@ -70,6 +71,20 @@ def _plan_v2_turn(request: AgentTurnRequest) -> AgentTurnResponse:
         request, language_decision = resolve_language(request, latest)
     selected = _capture_selection(request, latest) if latest is not None else None
     cancellation = plan_pending_cancellation(request, latest, _latest_capture_state(request))
+    followup = _faq_reference_followup(request)
+    if followup and selected and not cancellation:
+        response = _faq_knowledge_lookup_plan(request, started_at, direct_question=True, clarified_question=followup)
+        if response is not None:
+            return response
+    if (selected and not cancellation and request.trigger.type == "INBOUND_MESSAGE" and not request.previousToolResults
+            and not latest.interactionReplyId and latest.text.rstrip().endswith(("?", "？", "؟"))
+            and selected[0].guestExperience in {"WEB_BOOKING", "WEB_ORDER"}):
+        locale = request.guest.preferredLanguage
+        response = _deterministic_turn_response(request, started_at, disposition="RESPONSE_READY", messages=[{
+            "purpose": "CLARIFICATION", "text": template("faq.clarify_service", locale), "language": locale,
+            "operationIds": [], "conversationTaskIds": [],
+        }], updated_summary=request.conversation.summary)
+        return localize_response(request, response, started_at)
     web_order = cancellation or plan_guest_order_session(request, latest, _latest_capture_state(request),
                                         selected_code=selected[0].offeringCode if selected else None)
     if web_order is None:
@@ -157,6 +172,12 @@ def _plan_v2_turn(request: AgentTurnRequest) -> AgentTurnResponse:
                 "purpose": "ANSWER", "text": template(language_template, request.guest.preferredLanguage),
                 "language": request.guest.preferredLanguage, "operationIds": [], "conversationTaskIds": [],
             }], updated_summary=request.conversation.summary)
+        elif followup and scope.kind in {"CONTEXT_REPLY", "UNCLEAR"} and scope.offeringCode in {None, "FAQ"}:
+            response = (_faq_knowledge_lookup_plan(request, started_at, direct_question=True, clarified_question=followup)
+                        or _scope_clarification(request, "UNCLEAR", started_at))
+        elif scope.kind == "UNCLEAR" and latest and faq_question_needs_reference(latest.text):
+            response = (_faq_knowledge_lookup_plan(request, started_at, direct_question=True)
+                        or _faq_reference_clarification(request, latest.text, started_at))
         elif scope.kind in {"OUT_OF_SCOPE", "UNCLEAR"}:
             response = _scope_clarification(request, scope.kind, started_at)
         elif opening:
@@ -876,6 +897,7 @@ def _faq_knowledge_lookup_plan(
     request: AgentTurnRequest,
     started_at: float,
     direct_question: bool = False,
+    clarified_question: str | None = None,
 ) -> AgentTurnResponse | None:
     if request.previousToolResults or DomainToolName.SEARCH_KNOWLEDGE not in request.toolPolicy.allowedTools:
         return None
@@ -889,9 +911,12 @@ def _faq_knowledge_lookup_plan(
     if context is None or context["offering"].offeringCode != "FAQ":
         return None
 
-    question = " ".join(context["latestInbound"].text.strip().split()).strip()
+    question = " ".join((clarified_question or context["latestInbound"].text).split())
     if not question:
         return None
+    previous = previous_faq_guest_message(request)
+    if faq_question_needs_reference(question) and (previous is None or faq_question_needs_reference(previous.text)):
+        return _faq_reference_clarification(request, question, started_at)
 
     payload = _normalize_response_envelope(request, {
         "disposition": "TOOL_CALLS_REQUIRED",
@@ -903,7 +928,7 @@ def _faq_knowledge_lookup_plan(
             "arguments": {
                 "offeringCode": "FAQ",
                 "query": question,
-                **({"semantic": True} if language_enabled(request) else {}),
+                "semantic": True,
                 "limit": 10,
             },
             "confidence": 1.0,
@@ -929,6 +954,40 @@ def _faq_knowledge_lookup_plan(
     response = AgentTurnResponse.model_validate(payload)
     _validate_plan(request, response)
     return response
+
+
+def _faq_reference_clarification(request, question, started_at, usage=None):
+    latest = _latest_inbound_message(request)
+    state = _latest_capture_state(request)
+    if latest is not None:
+        state = {**state, "faqClarification": {"question": question[:1000], "messageId": str(latest.messageId)}}
+    locale = request.guest.preferredLanguage
+    response = _deterministic_turn_response(
+        request, started_at, disposition="RESPONSE_READY", usage=usage,
+        messages=[{"purpose": "CLARIFICATION", "text": template("faq.clarify_reference", locale),
+                   "language": locale, "operationIds": [], "conversationTaskIds": []}],
+        updated_summary=json.dumps(state, ensure_ascii=False),
+    )
+    return response if language_enabled(request) else localize_response(request, response, started_at)
+
+
+def _faq_reference_followup(request):
+    if request.previousToolResults or request.conversation.focusedConversationTaskId:
+        return None
+    clarification = _latest_capture_state(request).get("faqClarification")
+    if not isinstance(clarification, dict):
+        return None
+    previous = previous_faq_guest_message(request)
+    latest = _latest_inbound_message(request)
+    if previous is None or latest is None or latest.interactionReplyId:
+        return None
+    if str(previous.messageId) != clarification.get("messageId"):
+        return None
+    question = clarification.get("question")
+    reply = latest.text.strip()
+    if not isinstance(question, str) or not question or not reply or len(reply.split()) > 8 or "?" in reply.rstrip("?"):
+        return None
+    return f"{question} {reply}"
 
 
 def _configured_capture_plan(
@@ -1705,7 +1764,9 @@ def _faq_service_start_plan(
     if not question:
         return None
 
-    semantic = language_enabled(request) and is_semantic_search(search_result)
+    semantic = is_semantic_search(search_result)
+    if not semantic and faq_question_needs_reference(question):
+        return _faq_reference_clarification(request, question, started_at)
     grounding, usage = None, None
     stale_source = _has_stale_faq_source(request)
     if semantic and not stale_source:
@@ -1713,6 +1774,9 @@ def _faq_service_start_plan(
         match = restore_grounded_faq(request, search_result, grounding)
     else:
         match = None if stale_source else _exact_faq_match(search_result)
+    if ((grounding or {}).get("status") == NEEDS_REFERENCE
+            or (match is None and faq_question_needs_reference(question))):
+        return _faq_reference_clarification(request, question, started_at, usage)
     service_input = {
         "question": question,
         "resolutionMode": "AUTOMATIC" if match is not None else "HUMAN_REQUIRED",
@@ -1781,12 +1845,12 @@ def _faq_started_response_plan(
         return None
 
     operation_id = str(operation.get("operationId") or "").strip()
-    semantic = language_enabled(request) and is_semantic_search(search_result)
+    semantic = is_semantic_search(search_result)
     match = (restore_grounded_faq(request, search_result, _latest_capture_state(request).get("faqGrounding"))
              if semantic else _exact_faq_match(search_result))
     if _has_stale_faq_source(request):
         match = None
-    spanish = request.guest.preferredLanguage.lower().startswith("es")
+    locale = request.guest.preferredLanguage
     if match is not None:
         text = match["guestAnswer"] if semantic else _compose_known_faq_answer(
             str(search_result.get("query") or ""),
@@ -1795,13 +1859,9 @@ def _faq_started_response_plan(
         )
         purpose = "ANSWER"
     else:
-        text = (
-            "Para darte una respuesta precisa, el equipo del hotel revisará tu consulta "
-            "y te responderá por este chat. Puedes seguir usando nuestros servicios mientras tanto."
-            if spanish
-            else "To give you an accurate answer, the hotel team will review your question "
-            "and reply here in this chat. You can continue using our services in the meantime."
-        )
+        grounding = _latest_capture_state(request).get("faqGrounding") or {}
+        key = "faq.handoff_live_status" if grounding.get("status") == NEEDS_LIVE_STATUS else "faq.handoff"
+        text = template(key, locale)
         purpose = "HANDOFF"
 
     payload = _normalize_response_envelope(request, {
@@ -1818,7 +1878,8 @@ def _faq_started_response_plan(
         "updatedConversationSummary": "{}",
         "warnings": [],
     })
-    return _zero_usage_response(request, payload, started_at)
+    response = _zero_usage_response(request, payload, started_at)
+    return localize_response(request, response, started_at) if match is None and not language_enabled(request) else response
 
 
 def _zero_usage_response(
