@@ -51,6 +51,8 @@ Choose the intent of the current message, not an old service in the context.
 - HOTEL_QUESTION: a question about THIS hotel's services, amenities, policies or stay.
   Use FAQ when available. Unknown hotel facts still belong here and must be searched/escalated.
   'What time does the hotel close?' is a hotel question, not a pool question.
+  A follow-up that names the place or service after pendingCapture.faqClarification
+  is CONTEXT_REPLY with offeringCode=FAQ. A new request or question retains its normal route.
 - CONTEXT_REPLY: data, edits, confirmations or cancellations answering a pending capture/task.
   'Two burgers', 'tomorrow at 3', 'yes, fixed', 'without onions' are valid replies in context.
   Prefer this over a NEW service for an order replacement requested by kitchen or a SPA change.
