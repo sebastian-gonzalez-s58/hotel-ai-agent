@@ -18,6 +18,7 @@
     "language.changed.pending": {"en": "Of course. I will continue in this language. Your pending requests and previously recorded details have not changed.", "es": "Claro. Continuaré en este idioma. Tus solicitudes pendientes y los datos registrados previamente no han cambiado."},
     "scope.refusal": {"en": "Sorry, I can only help with hotel services and your stay.", "es": "Lo siento, solo puedo ayudarte con los servicios del hotel y tu estancia."},
     "scope.clarify": {"en": "Which hotel service do you need help with?", "es": "¿En qué servicio del hotel necesitas ayuda?"},
+    "faq.clarify_reference": {"en": "Which place or service do you mean?", "es": "¿A qué lugar o servicio te refieres?", "pt": "A que local ou serviço você se refere?", "fr": "De quel lieu ou service parlez-vous ?"},
     "scope.invitation": {"en": "Do you need help with a hotel service?", "es": "¿Necesitas ayuda con algún servicio?"},
     "service.started": {"en": "The {service} request has been started with reference {reference}. We will send updates through this channel; please keep an eye on your messages.", "es": "La solicitud de {service} ha sido iniciada con el folio {reference}. Recibirás actualizaciones por este medio; por favor, mantente atento."},
     "frontdesk.started": {"en": "We have notified the front desk. Your request reference is {reference}. The team will contact you directly to help.", "es": "Hemos avisado a recepción. Tu solicitud quedó registrada con el folio {reference}. El equipo se pondrá en contacto contigo directamente para ayudarte."},
