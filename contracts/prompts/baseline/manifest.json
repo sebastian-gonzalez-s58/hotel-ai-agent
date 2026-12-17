@@ -778,7 +778,8 @@
       ],
       "coverage_note": "The import unit suite covers staff proposals. Guest ordering and booking replays check isolation from unpublished catalog rows.",
       "effective_globs": [
-        "sources/app/services/catalog_import.py.txt"
+        "sources/app/services/catalog_import.py.txt",
+        "sources/app/services/catalog_urls.py.txt"
       ],
       "id": "PR-014",
       "name": "Importación de catálogos por el equipo",
@@ -788,10 +789,12 @@
         "BC-003"
       ],
       "sources": [
-        "app/services/catalog_import.py"
+        "app/services/catalog_import.py",
+        "app/services/catalog_urls.py"
       ],
       "unit_files": [
-        "tests/test_catalog_import.py"
+        "tests/test_catalog_import.py",
+        "tests/test_catalog_urls.py"
       ]
     }
   ],
