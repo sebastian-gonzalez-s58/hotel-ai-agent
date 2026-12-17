@@ -214,6 +214,8 @@ def read_pdf(data):
 
 def render_source(url, timeout):
     """No application environment or persistent browser state in the renderer."""
+    if timeout <= 0:
+        raise ValueError("La página tardó demasiado. Importa una sección a la vez.")
     worker=Path(__file__).resolve().with_name("catalog_browser.py")
     linux=sys.platform.startswith("linux")
     with worker.open("rb") as lock, tempfile.TemporaryDirectory(prefix="catalog-") as work:

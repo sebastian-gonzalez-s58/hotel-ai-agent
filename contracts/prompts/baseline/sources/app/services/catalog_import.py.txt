@@ -1,5 +1,6 @@
 """Staff-only staging. Produces proposals, with no catalog or conversation access."""
 import json
+import os
 import base64
 import time
 from urllib.parse import urlsplit
@@ -25,7 +26,7 @@ class ImportRequest(BaseModel):
     context: list[dict] = Field(default_factory=list,max_length=500)
 
 
-def analyze(req):
+def analyze(req, *, one_off=False):
     if len(req.urls)+len(req.files)>10:
         raise ValueError("Máximo 10 fuentes por importación.")
     if len(set(req.urls))!=len(req.urls):
@@ -57,7 +58,7 @@ def analyze(req):
     raw=[]
     notes=[]
     questions=[]
-    deadline=time.monotonic()+58
+    deadline=time.monotonic()+(110 if one_off else 58)
     labels=[u.name for u in req.files]
     dynamic={}
     uploads=list(req.files)
@@ -71,6 +72,8 @@ def analyze(req):
             raise ValueError(f"Enlace {n}: {exc}") from None
         origin=f"Enlace {n} · {urlsplit(url).hostname}"
         if ext=="browser":
+            if not one_off and os.getenv("CATALOG_BROWSER_JOB_ONLY") == "true":
+                raise ValueError("El navegador requiere un trabajo temporal. Revisa la configuración del importador.")
             sections=render_source(base64.b64decode(content).decode(),deadline-time.monotonic())
             remaining-=max(size,len(json.dumps(sections,ensure_ascii=False).encode()))
             for section in sections:
