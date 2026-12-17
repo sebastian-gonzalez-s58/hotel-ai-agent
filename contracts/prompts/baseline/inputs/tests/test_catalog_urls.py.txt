@@ -1,4 +1,5 @@
 import base64
+import os
 import socket
 import unittest
 from email.message import Message
@@ -134,3 +135,42 @@ class DynamicTests(unittest.TestCase):
         self.assertEqual("browser",fetch(url,2000)[0])
         get.return_value=(url,b"<h2>Menu de la casa</h2>",headers)
         self.assertEqual("txt",fetch(url,2000)[0])
+
+    @patch("app.services.catalog_urls.public_get")
+    def test_render_even_when_initial_page_has_prices(self, get):
+        headers=Message()
+        headers["Content-Type"]="text/html"
+        url="https://activities.example/packages"
+        get.return_value=(url,b"<section>Excursions from $250 </section>"*15 + b'<script src="/app.js"></script>',headers)
+        self.assertEqual("browser",fetch(url,2000)[0])
+
+    def test_recognize_data_without_matching_host_or_api_path(self):
+        from app.services.catalog_browser import structured_rows
+        data=b'{"categories":[{"name":"Spa","products":[{"id":91,"name":"Facial","price":450,"currency":"USD"}]}]}'
+        row,=structured_rows([b"invalid",data],"Book a facial for $450")
+        self.assertEqual(("Facial","Spa","450"),(row["name"],row["category"],row["price"]))
+        self.assertEqual([],structured_rows([data],"Room service breakfast"))
+        self.assertEqual([],structured_rows([b'{"items":[{"id":"1","title":"Coffee"}]}'],"Coffee"))
+
+    @unittest.skipUnless(os.environ.get("CATALOG_BROWSER_TEST")=="1","Requires local Playwright Firefox")
+    @patch("app.services.catalog_browser.public_get")
+    def test_render_unrelated_sites_without_external_network(self,get):
+        from app.services.catalog_browser import Reader
+        root="https://spa.example/"
+        pages={
+            root: ("text/html",b'<body>From $200<script src="https://cdn.example/app.js"></script>'),
+            "https://cdn.example/app.js": ("application/javascript",
+                b"setTimeout(async()=>{document.body.innerText=(await (await fetch('/data')).json()).label},800)"),
+            root+"data": ("application/json",b'{"label":"Facial 80 min $520"}'),
+            root+"lazy": ("text/html",b'<div style="height:1400px">Activities</div>'
+                b"<script>addEventListener('scroll',()=>document.querySelector('div').innerText='Canoe tour $300')</script>"),
+        }
+        def serve(url,limit):
+            mime,content=pages[url]
+            headers=Message()
+            headers["Content-Type"]=mime
+            return url,content,headers
+        get.side_effect=serve
+        for path,expected in [("", "Facial 80 min $520"), ("lazy","Canoe tour $300")]:
+            section,=Reader(root+path).read()
+            self.assertIn(expected,section["text"])

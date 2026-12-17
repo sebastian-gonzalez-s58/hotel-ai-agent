@@ -15,9 +15,8 @@ else:
 
 
 def allowed_host(origin, host):
-    if origin == "menudigitalonline.com" or origin.endswith(".menudigitalonline.com"):
-        return host == "menudigitalonline.com" or host.endswith(".menudigitalonline.com")
-    return host == origin or host.endswith("." + origin) or "www."+host == origin
+    return (host == origin or host.endswith("."+origin)
+            or (origin.endswith("."+host) and "." in host))
 
 
 class Reader:
@@ -41,12 +40,12 @@ class Reader:
                     or self.left<=0 or self.budget<=0):
                 return route.abort()
             host, parts = public_parts(request.url)
-            if not self.allowed(host) or (kind=="document" and
+            if (kind=="document" and
                     (request.frame.parent_frame or request.url != urldefrag(self.url).url)):
                 return route.abort()
             if request.url not in self.cache:
                 self.left -= 1
-                final,data,headers = public_get(request.url, min(3*1024*1024,self.budget),allowed=self.allowed)
+                final,data,headers = public_get(request.url, min(3*1024*1024,self.budget))
                 self.budget -= len(data)
                 if final!=request.url:
                     raise ValueError("Redirección de recurso")
@@ -59,8 +58,11 @@ class Reader:
             if kind=="document":
                 if mime not in ("text/html","application/xhtml+xml"):
                     return route.abort()
-                output["content-security-policy"]=(
-                    "default-src 'none'; script-src https: 'unsafe-inline'; style-src https: 'unsafe-inline'; "
+                # Preserve the site's own policy. The additional policy limits
+                # network destinations without breaking runtime JS templates.
+                origin_policy = headers.get("Content-Security-Policy")
+                output["content-security-policy"]=(origin_policy+", " if origin_policy else "") + (
+                    "default-src 'none'; script-src https: 'unsafe-inline' 'unsafe-eval'; style-src https: 'unsafe-inline'; "
                     "connect-src https:; base-uri 'none'; object-src 'none'; frame-src 'none'; "
                     "worker-src 'none'; form-action 'none'; img-src data:; font-src 'none'")
             if headers.get("Access-Control-Allow-Origin"):
@@ -69,7 +71,7 @@ class Reader:
                 origin=urlsplit(self.url)
                 if (host==origin.hostname or output.get('access-control-allow-origin') in
                         ("*", "https://"+origin.netloc)):
-                    self.responses[parts.path]=data
+                    self.responses[request.url]=data
             return route.fulfill(status=200,headers=output,body=data)
         except Exception as exc:
             if self.debug:
@@ -84,9 +86,11 @@ class Reader:
                 "network.proxy.allow_hijacking_localhost":True,"network.dns.disablePrefetch":True,
                 "network.prefetch-next":False,"network.trr.mode":5,"media.peerconnection.enabled":False,
                 "network.http.speculative-parallel-limit":0,"dom.ipc.processCount":1,
-                "dom.ipc.processCount.webIsolated":1,"browser.cache.disk.enable":False,
+                "dom.ipc.processCount.webIsolated":1,"dom.ipc.processPrelaunch.enabled":False,
+                "gfx.webrender.all":False,"browser.sessionhistory.max_entries":2,
+                "browser.cache.disk.enable":False,
                 "browser.cache.memory.enable":False,"browser.sessionhistory.max_total_viewers":0,
-                "javascript.options.mem.max":64,"image.animation_mode":"none","webgl.disabled":True})
+                "javascript.options.mem.max":192,"image.animation_mode":"none","webgl.disabled":True})
             try:
                 ctx=browser.new_context(service_workers="block",accept_downloads=False,locale="es-MX")
                 ctx.route("**/*",self.serve)
@@ -103,34 +107,39 @@ class Reader:
         parts=urlsplit(url)
         self.url=parts._replace(path=parts.path or "/",netloc=parts.hostname).geturl()
         self.responses={}
+        self.cache={u:r for u,r in self.cache.items() if r[1].get_content_type() in ("application/javascript","text/javascript","text/css")}
         page.goto(self.url,wait_until="domcontentloaded",timeout=25000)
-        # Do not use networkidle: some public storefronts poll or use analytics.
-        start=time.monotonic()
-        last=""
-        while time.monotonic()-start<7:
-            page.wait_for_timeout(240)
-            if any("/all-items/" in k for k in self.responses) and any("/all-aggregates/" in k for k in self.responses):
-                return
-            text=page.locator("body").evaluate("el=>el.innerText.slice(0,45001)")
-            if len(text)>MAX_TEXT:
-                raise ValueError("Menú demasiado largo. Importa sus secciones por separado.")
-            if len(text)>35 and last==text and time.monotonic()-start>1.3:
-                break
-            last=text
+        # Allow hydration and lazy-loaded products without waiting for analytics.
+        start = time.monotonic()
+        last = None
+        stable = 0
+        while time.monotonic()-start < 8:
+            page.wait_for_timeout(300)
+            text, bottom = page.evaluate("""() => {
+                const el = document.scrollingElement || document.documentElement;
+                const end = el.scrollTop + innerHeight >= el.scrollHeight - 2;
+                if (!end) window.scrollBy(0, innerHeight * 0.9);
+                return [document.body?.innerText.slice(0,45001) || '',end];
+            }""")
+            if len(text) > MAX_TEXT:
+                raise ValueError("Men\u00fa demasiado largo. Importa sus secciones por separado.")
+            current = (text,len(self.responses))
+            stable = stable+1 if current == last else 0
+            if len(text) >= 12 and stable >= 2:
+                if bottom and time.monotonic()-start > (1 if self.responses else 2):
+                    return
+                if self.responses and stable >= 4 and structured_rows(self.responses.values(),text):
+                    return
+            last = current
 
     def section(self,page,title):
-        # Only read the public product data already requested by this menu.
-        if self.host=="menudigitalonline.com" or self.host.endswith(".menudigitalonline.com"):
-            for path,data in self.responses.items():
-                if "/all-items/" in path:
-                    supplements=self.responses.get(path.replace("/all-items/","/all-aggregates/"),b"[]")
-                    rows=menu_rows(json.loads(data),json.loads(supplements))
-                    if rows:
-                        return {"title":title,"rows":rows}
         text=page.locator("body").evaluate("el=>el.innerText.slice(0,45001)").strip()
         if (len(text)<12 or len(text)>MAX_TEXT or page.locator('input[type=password]').count()
                 or re.search(r"enable javascript|verify you are human|just a moment\.\.\.",text,re.I)):
-            raise ValueError("No se pudo leer "+title+". Sube el archivo de esa sección.")
+            raise ValueError("No se pudo leer "+title+". Sube el archivo de esa secci\u00f3n.")
+        rows = structured_rows(self.responses.values(), text)
+        if rows:
+            return {"title":title,"rows":rows}
         return {"title":title,"text":text}
 
     def visit(self,page):
@@ -139,7 +148,7 @@ class Reader:
             [a.href.slice(0,2049),(a.querySelector('h1,h2,h3,h4')?.innerText||'').slice(0,80),a.innerText.slice(0,500)])""")
         links={}
         for link,name,label in anchors:
-            if not re.search(r"ver men[uú]|show menu|view menu|ver carta|see menu",label,re.I):
+            if not re.search(r"\b(?:ver|abrir|consultar|explorar|show|view|open|see|browse|voir|afficher)\s+(?:(?:el|la|the|le|les)\s+)?(?:men[u\u00fas]+|carta|cat[a\u00e1]log(?:ue|o)?|productos|products|tratamientos|treatments|servicios|services|angebote|carte)\b",label,re.I):
                 continue
             try:
                 host,_=public_parts(link)
@@ -158,6 +167,54 @@ class Reader:
         return sections
 
 
+def structured_rows(payloads, text):
+    """Prefer an unambiguous product list returned to the page. Unknown shapes use visible text."""
+    groups, extras, by_id, refs = [], [], {}, set()
+    visible = " ".join(text.casefold().split())
+    for data in payloads:
+        try:
+            collection = json.loads(data)
+        except (ValueError, RecursionError, UnicodeError):
+            continue
+        if isinstance(collection, dict):
+            collection = next((collection[k] for k in ("categories","products","items","data")
+                               if isinstance(collection.get(k), list)), [])
+        if not isinstance(collection,list) or not collection or not all(isinstance(x,dict) for x in collection):
+            continue
+        if all("name" in c and isinstance(c.get("items",c.get("products")),list) for c in collection):
+            groups.extend({"name": c["name"], "items": c.get("items",c.get("products"))} for c in collection)
+        elif all("id" in x and "name" in x and ("price" in x or "local_price" in x) for x in collection):
+            extras.extend(collection)
+    if not groups:
+        return []
+    for group in groups:
+        for item in group["items"]:
+            if not isinstance(item,dict) or not {"name","id"} <= item.keys():
+                return []
+            if not item.get("active",True):
+                continue
+            if not ("price" in item or "local_price" in item) or not re.fullmatch(r"[\w.-]{1,99}",str(item["id"])):
+                return []
+            if any(item.get(k) for k in ("modifiers","options","optionGroups","sizes")):
+                return []
+            if str(item["id"]) in by_id or len(by_id)>=500:
+                return []
+            by_id[str(item["id"])] = " ".join(str(item["name"]).casefold().split())
+            if isinstance(item.get("aggregates"),list):
+                refs.update(str(r) for r in item["aggregates"])
+    # A page can fetch recommendations or unrelated inventories. Only trust
+    # a collection corroborated by the rendered product names.
+    if not by_id or sum(bool(name) and name in visible for name in by_id.values()) < min(len(by_id), 3):
+        return []
+    related=[x for x in extras if str(x["id"]) in refs]
+    if len(related)!=len(refs):
+        raise ValueError("Faltan detalles de los extras. Prueba el enlace de la secci\u00f3n.")
+    try:
+        return menu_rows(groups, related)
+    except (KeyError, TypeError, ArithmeticError):
+        return []
+
+
 def money(value):
     amount=Decimal(str(value))
     if not amount.is_finite() or not 0<=amount<100000000 or amount.as_tuple().exponent < -2:
@@ -170,10 +227,10 @@ def menu_rows(categories, supplements):
     rows=[]
     for category in categories:
         for item in category['items']:
-            if not item.get('active'):
+            if not item.get('active', True):
                 continue
-            variants=[v for v in item.get('variations',[]) if v.get('active')]
-            base=min(money(v['price']) for v in variants) if variants else money(item['local_price'])
+            variants=[v for v in item.get('variations',item.get('variants',[])) if v.get('active',True)]
+            base=min(money(v['price']) for v in variants) if variants else money(item.get('local_price',item.get('price')))
             warnings=[]
             options=[]
             if len({v.get('type') for v in variants})>1:
@@ -192,7 +249,7 @@ def menu_rows(categories, supplements):
             rows.append(dict(code="I"+str(item['id']),name=item["name"],category=category["name"],
                              description=item.get('description') or item.get('short_description') or "",
                              currency="MXN" if currency in ("MX$","MXN") else currency,
-                             price=str(base),status="disponible",variants=len(options),options=options,
+                             price=str(base),status="disponible" if item.get("active") else "",variants=len(options),options=options,
                              sourceWarnings=warnings))
             if len(rows)>500:
                 raise ValueError("Máximo 500 filas por importación.")

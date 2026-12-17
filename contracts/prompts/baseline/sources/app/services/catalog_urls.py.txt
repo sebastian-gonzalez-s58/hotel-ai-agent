@@ -188,9 +188,7 @@ def fetch(url, remaining):
             if b"<script" not in data.lower() or re.search(rb"(?i)type=[\"']?password|verify you are human|just a moment\.\.\.",data):
                 raise
             text=b""
-        if (b"<script" in data.lower() and
-            (len(text)<200 or b"menudigitalonline.com" in host.encode()
-             or (len(text)<1200 and not re.search(rb"\d[.,]\d\d|\$\s*\d",text)))):
+        if re.search(rb"<script\b(?![^>]*\btype=['\"]application/(?:ld\+)?json['\"])", data, re.I):
             return "browser",url.encode(),len(data)
         return "txt",text,len(data)
     if not ext:
@@ -220,7 +218,8 @@ def render_source(url, timeout):
     linux=sys.platform.startswith("linux")
     with worker.open("rb") as lock, tempfile.TemporaryDirectory(prefix="catalog-") as work:
         env={k:os.environ[k] for k in ("PATH","SystemRoot","WINDIR","PLAYWRIGHT_BROWSERS_PATH","LANG") if k in os.environ}
-        env.update(HOME=work,TMPDIR=work,TEMP=work,TMP=work)
+        env.update(HOME=work,TMPDIR=work,TEMP=work,TMP=work,MALLOC_ARENA_MAX="2",
+                   NODE_OPTIONS="--max-old-space-size=64")
         launch={}
         if linux:
             import fcntl
@@ -241,13 +240,13 @@ def render_source(url, timeout):
                 deadline=time.monotonic()+timeout
                 while True:
                     try:
-                        result,_=process.communicate(payload,timeout=.4)
+                        result,_=process.communicate(payload,timeout=.08)
                         break
                     except subprocess.TimeoutExpired:
                         payload=None
                         if time.monotonic()>deadline:
                             raise ValueError("La página tardó demasiado. Prueba el enlace de una sola sección.")
-                        if linux and memory_pressure():
+                        if linux and memory_pressure(process.pid):
                             raise ValueError("Memoria insuficiente. Importa una sección a la vez.")
             finally:
                 if linux:
@@ -265,14 +264,27 @@ def render_source(url, timeout):
             return parsed
 
 
-def memory_pressure():
+def memory_pressure(group):
     root=Path("/sys/fs/cgroup")
     try:
         limit=int((root/"memory.max").read_text())
         stats=dict(line.split() for line in (root/"memory.stat").read_text().splitlines())
-        return int(stats["anon"])+int(stats.get("shmem","0"))>limit-40*1024*1024
+        if int(stats["anon"])+int(stats.get("shmem","0")) > limit-160*1024*1024:
+            return True
     except (OSError,ValueError,KeyError):
-        return False
+        pass
+    # Some containers expose the host cgroup rather than the instance limit.
+    # Bound the reader process group separately even in those containers.
+    used = 0
+    for proc in Path("/proc").glob("[0-9]*"):
+        try:
+            if os.getpgid(int(proc.name)) == group:
+                for line in (proc/"status").read_text().splitlines():
+                    if line.startswith(("RssAnon:", "RssShmem:")):
+                        used += int(line.split()[1])
+        except (OSError, ValueError, IndexError):
+            continue
+    return used > 1050*1024
 
 
 def load_source(*, url=None, pdf=None, remaining=MAX_BYTES, timeout=12):
