@@ -3,7 +3,6 @@ import json
 import re
 import sys
 import time
-from decimal import Decimal
 from pathlib import Path
 from urllib.parse import urlsplit, urldefrag
 
@@ -128,8 +127,6 @@ class Reader:
             if len(text) >= 12 and stable >= 2:
                 if bottom and time.monotonic()-start > (1 if self.responses else 2):
                     return
-                if self.responses and stable >= 4 and structured_rows(self.responses.values(),text):
-                    return
             last = current
 
     def section(self,page,title):
@@ -137,10 +134,17 @@ class Reader:
         if (len(text)<12 or len(text)>MAX_TEXT or page.locator('input[type=password]').count()
                 or re.search(r"enable javascript|verify you are human|just a moment\.\.\.",text,re.I)):
             raise ValueError("No se pudo leer "+title+". Sube el archivo de esa secci\u00f3n.")
-        rows = structured_rows(self.responses.values(), text)
-        if rows:
-            return {"title":title,"rows":rows}
-        return {"title":title,"text":text}
+        embedded = page.locator('script[type="application/ld+json"],script[type="application/json"]').evaluate_all(
+            "nodes=>nodes.slice(0,12).map(n=>n.textContent).filter(s=>s && s.length<=250000)")
+        documents = []
+        for payload in [*self.responses.values(), *embedded]:
+            try:
+                value = json.loads(payload, parse_float=str)
+            except (ValueError, RecursionError, UnicodeError):
+                continue
+            if isinstance(value,(dict,list)) and value:
+                documents.append(value)
+        return {"title":title,"text":text,"documents":documents}
 
     def visit(self,page):
         self.navigate(page,self.url)
@@ -165,95 +169,6 @@ class Reader:
             self.navigate(page,link)
             sections.append(self.section(page,title))
         return sections
-
-
-def structured_rows(payloads, text):
-    """Prefer an unambiguous product list returned to the page. Unknown shapes use visible text."""
-    groups, extras, by_id, refs = [], [], {}, set()
-    visible = " ".join(text.casefold().split())
-    for data in payloads:
-        try:
-            collection = json.loads(data)
-        except (ValueError, RecursionError, UnicodeError):
-            continue
-        if isinstance(collection, dict):
-            collection = next((collection[k] for k in ("categories","products","items","data")
-                               if isinstance(collection.get(k), list)), [])
-        if not isinstance(collection,list) or not collection or not all(isinstance(x,dict) for x in collection):
-            continue
-        if all("name" in c and isinstance(c.get("items",c.get("products")),list) for c in collection):
-            groups.extend({"name": c["name"], "items": c.get("items",c.get("products"))} for c in collection)
-        elif all("id" in x and "name" in x and ("price" in x or "local_price" in x) for x in collection):
-            extras.extend(collection)
-    if not groups:
-        return []
-    for group in groups:
-        for item in group["items"]:
-            if not isinstance(item,dict) or not {"name","id"} <= item.keys():
-                return []
-            if not item.get("active",True):
-                continue
-            if not ("price" in item or "local_price" in item) or not re.fullmatch(r"[\w.-]{1,99}",str(item["id"])):
-                return []
-            if any(item.get(k) for k in ("modifiers","options","optionGroups","sizes")):
-                return []
-            if str(item["id"]) in by_id or len(by_id)>=500:
-                return []
-            by_id[str(item["id"])] = " ".join(str(item["name"]).casefold().split())
-            if isinstance(item.get("aggregates"),list):
-                refs.update(str(r) for r in item["aggregates"])
-    # A page can fetch recommendations or unrelated inventories. Only trust
-    # a collection corroborated by the rendered product names.
-    if not by_id or sum(bool(name) and name in visible for name in by_id.values()) < min(len(by_id), 3):
-        return []
-    related=[x for x in extras if str(x["id"]) in refs]
-    if len(related)!=len(refs):
-        raise ValueError("Faltan detalles de los extras. Prueba el enlace de la secci\u00f3n.")
-    try:
-        return menu_rows(groups, related)
-    except (KeyError, TypeError, ArithmeticError):
-        return []
-
-
-def money(value):
-    amount=Decimal(str(value))
-    if not amount.is_finite() or not 0<=amount<100000000 or amount.as_tuple().exponent < -2:
-        raise ValueError("Revisa el precio del menú de origen.")
-    return amount
-
-
-def menu_rows(categories, supplements):
-    extras={str(x['id']):x for x in supplements}
-    rows=[]
-    for category in categories:
-        for item in category['items']:
-            if not item.get('active', True):
-                continue
-            variants=[v for v in item.get('variations',item.get('variants',[])) if v.get('active',True)]
-            base=min(money(v['price']) for v in variants) if variants else money(item.get('local_price',item.get('price')))
-            warnings=[]
-            options=[]
-            if len({v.get('type') for v in variants})>1:
-                warnings.append("Verifica los grupos y recargos de las variantes.")
-            for v in variants:
-                options.append(dict(group=v.get('type') or "Variante",name=v['name'],
-                                    extra=str(money(v['price'])-base),kind="variant"))
-            for ref in item.get("aggregates",[]):
-                extra=extras.get(str(ref))
-                if not extra or extra.get("type")!="standard":
-                    raise ValueError("No se obtuvieron todos los extras de "+item['name'][:80]+". Revisa el enlace.")
-                options.append(dict(group="Extras",name=extra['name'],extra=str(money(extra['local_price'])),kind="extra"))
-            if item.get('local_offer'):
-                warnings.append("Oferta sin aplicar: "+str(item['local_offer'])[:40])
-            currency=item.get("currency","")
-            rows.append(dict(code="I"+str(item['id']),name=item["name"],category=category["name"],
-                             description=item.get('description') or item.get('short_description') or "",
-                             currency="MXN" if currency in ("MX$","MXN") else currency,
-                             price=str(base),status="disponible" if item.get("active") else "",variants=len(options),options=options,
-                             sourceWarnings=warnings))
-            if len(rows)>500:
-                raise ValueError("Máximo 500 filas por importación.")
-    return rows
 
 
 if __name__=="__main__":

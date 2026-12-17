@@ -9,6 +9,7 @@ import re
 from uuid import UUID
 from pydantic import BaseModel, Field
 from app.services.catalog_files import MAX_ROWS, FIELDS, norm, number, unpack, table
+from app.services.catalog_mapping import Collections, MappingError, TASK, UnrelatedData
 from app.services.openai_client import call_openai_json_result
 
 
@@ -86,18 +87,31 @@ def analyze(req, *, one_off=False):
             uploads.append(Upload(name=f"Enlace {n}.{ext}",content=content))
         if remaining<0:
             raise ValueError("Los documentos superan los 3 MB.")
+    # Each import gets its own schema and record sets. Only columns and a few
+    # examples leave this process. No inferred mapping is reused across hotels.
+    collections = Collections()
+    json_sources = {}
+    mapped = set()
     for idx,upload in enumerate(uploads):
         try:
             if idx in dynamic:
                 section=dynamic[idx]
-                if "rows" in section:
-                    for i,row in enumerate(section["rows"],1):
-                        raw.append({**row,"source":{"file":idx,"sheet":section["title"],"row":i}})
-                    if len(raw)>MAX_ROWS:
-                        raise ValueError("Máximo 500 filas por importación")
+                if section.get("documents"):
+                    collections.add(idx,section["documents"],section["text"])
+                    json_sources[idx]=section["title"]
                 else:
                     notes.append({"file":idx,"text":section["text"]})
                 continue
+            if upload.name.lower().endswith(".json"):
+                document=json.loads(base64.b64decode(upload.content,validate=True).decode("utf-8-sig"),parse_float=str)
+                # Preserve the fast path for unambiguous, flat table exports.
+                flat=document if isinstance(document,list) else [document]
+                aliases={key for choices in FIELDS.values() for key in choices.split("|")}
+                if not flat or not all(isinstance(row,dict) and row and all(
+                        norm(k) in aliases and not isinstance(v,(list,dict)) for k,v in row.items()) for row in flat):
+                    collections.add(idx,[document])
+                    json_sources[idx]="JSON"
+                    continue
             if upload.name.lower().endswith('.pdf'):
                 _,text,_=load_source(pdf=upload.content,timeout=min(8,deadline-time.monotonic()))
                 data=unpack(Upload(name="documento.txt",content=text))
@@ -123,6 +137,37 @@ def analyze(req, *, one_off=False):
             raise ValueError(f"{upload.name}: {str(exc)[:160]}") from exc
         except Exception as exc:
             raise ValueError(f"No pude leer {upload.name}. Revisa el formato del archivo.") from exc
+
+    if json_sources:
+        sample=collections.sample()
+        mapped_rows={}
+        if sample:
+            correction=""
+            for attempt in range(2):
+                proposal=model(TASK+correction, sample)
+                try:
+                    mapped_rows=collections.apply(proposal)
+                    break
+                except MappingError as exc:
+                    if attempt or calls>=2:
+                        if all(idx in dynamic for idx in json_sources) and isinstance(exc,UnrelatedData):
+                            break
+                        raise
+                    correction="\nCorrige el mapeo. "+str(exc)
+            if isinstance(proposal.get("questions"),list):
+                questions.extend(str(q)[:350] for q in proposal["questions"][:12] if isinstance(q,str))
+        for idx,title in json_sources.items():
+            if not mapped_rows.get(idx):
+                if idx in dynamic:
+                    notes.append({"file":idx,"text":dynamic[idx]["text"]})
+                    continue
+                raise ValueError("No se identificó una colección de artículos en "+uploads[idx].name+
+                                 ". Revisa los campos o carga un ejemplo más pequeño.")
+            mapped.add(idx)
+            for n,row in enumerate(mapped_rows[idx],1):
+                raw.append({**row,"source":{"file":idx,"sheet":title,"row":n}})
+            if len(raw)>MAX_ROWS:
+                raise ValueError("Máximo 500 filas por importación")
 
     if req.text.strip() or notes:
         context=req.context or [{k:r[k] for k in ('name','code','category','variants','price') if k in r} for r in raw]
@@ -182,7 +227,7 @@ def analyze(req, *, one_off=False):
         opts=r.get('options') or (r.get('variants') if isinstance(r.get('variants'),list) else [])
         opts=[{'name':str(x.get('name','')).strip(),'group':str(x.get('group','Opciones')),
                'extra':number(x.get('extra',x.get('priceAdjustment'))),
-               **({'kind':x['kind']} if r['source']['file'] in dynamic and x.get('kind') in ('extra','variant') else {})} for x in opts if isinstance(x,dict)]
+               **({'kind':x['kind']} if r['source']['file'] in mapped and x.get('kind') in ('extra','variant') else {})} for x in opts if isinstance(x,dict)]
         variants=str(r.get('variants') or '0')
         count=int(variants) if re.fullmatch('[0-9]{1,4}',variants) else len(opts)
         row=dict(code=code, name=str(r.get('name') or '').strip(),category=str(r.get('category') or '').strip(),
@@ -192,7 +237,7 @@ def analyze(req, *, one_off=False):
                  available=True if status in ('alaventa','activo','disponible','si','true','1') else
                  False if status in ('agotado','inactivo','nodisponible','no','false','0') else None,
                  variants=count, options=opts, warnings=[],sources=[r['source']],inferred=bool(r.get('inferred')))
-        if r['source']['file'] in dynamic and not row['inferred']:
+        if r['source']['file'] in mapped:
             row['warnings'].extend(r.get("sourceWarnings",[]))
         if r['source']['file']>=len(req.files) and row['inferred']:
             row['warnings'].append('Confirma los datos interpretados de la página o documento enlazado.')
