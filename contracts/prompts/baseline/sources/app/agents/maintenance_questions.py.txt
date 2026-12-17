@@ -1,4 +1,5 @@
 """Staff questions collect evidence on an existing folio; they never resolve it."""
+from app.agents import folios
 import re
 from uuid import uuid4
 
@@ -15,7 +16,9 @@ def questions(request):
 
 def select_question(request, message):
     candidates = questions(request)
-    refs = re.findall(r'\bREQ-[A-Z0-9-]+', message.text.upper())
+    if folios.REFERENCE.search(message.text):
+        ids = {op.operationId for op in request.activeOperations if folios.matches(op, message.text)}
+        candidates = [task for task in candidates if task.operationId in ids]
     if request.trigger.conversationTaskId:
         # An explicit trigger is authoritative. Do not let a stale task id
         # complete another guest's question.
@@ -36,9 +39,6 @@ def select_question(request, message):
             candidates = selected
         elif len(candidates) != 1:
             return None
-    elif refs:
-        ids = {op.operationId for op in request.activeOperations if (op.referenceCode or '').upper() in refs}
-        candidates = [task for task in candidates if task.operationId in ids]
     elif len(candidates) != 1:
         # A folio is only necessary when several maintenance questions are open.
         # Other service tasks, such as a pending spa alternative, are unrelated.

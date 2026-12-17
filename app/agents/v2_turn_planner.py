@@ -1834,6 +1834,8 @@ def _faq_started_response_plan(
         grounding = _latest_capture_state(request).get("faqGrounding") or {}
         key = "faq.handoff_live_status" if grounding.get("status") == NEEDS_LIVE_STATUS else "faq.handoff"
         text = template(key, locale)
+        if operation.get("referenceCode"):
+            text = template("request.update", locale, reference=operation["referenceCode"], message=text)
         purpose = "HANDOFF"
 
     payload = _normalize_response_envelope(request, {
@@ -3645,7 +3647,6 @@ def _ensure_service_start_acknowledgements(request: AgentTurnRequest, messages: 
     started = _acknowledgeable_service_starts(request)
     if not started:
         return
-    spanish = request.guest.preferredLanguage.lower().startswith("es")
     offering_names = {
         offering.offeringCode: offering.name for offering in request.availableOfferings
     }
@@ -3657,26 +3658,14 @@ def _ensure_service_start_acknowledgements(request: AgentTurnRequest, messages: 
         if offering_code == "FAQ":
             continue
         offering_name = offering_names.get(offering_code, offering_code.replace("_", " ").title())
-        text = (
-            f"La solicitud de {offering_name.lower()} ha sido iniciada con el folio {reference}. "
-            "Recibirás actualizaciones por este medio; por favor, mantente atento."
-            if spanish
-            else f"The {offering_name.lower()} request has been started with reference {reference}. "
-            "We will send updates through this channel; please keep an eye on your messages."
-        )
-        if offering_code == "FRONT_DESK":
-            text = (
-                f"Hemos avisado a recepción. Tu solicitud quedó registrada con el folio {reference}. "
-                "El equipo se pondrá en contacto contigo directamente para ayudarte."
-                if spanish else
-                f"We have notified the front desk. Your request reference is {reference}. "
-                "The team will contact you directly to help."
-            )
-        if language_enabled(request):
-            text = (template("frontdesk.started", request.guest.preferredLanguage, reference=reference)
-                    if offering_code == "FRONT_DESK" else
-                    template("service.started", request.guest.preferredLanguage,
-                             service=offering_name.lower(), reference=reference))
+        if request.guest.preferredLanguage.lower().startswith("en"):
+            offering_name = {"ROOM_SERVICE": "room service", "SPA": "spa reservation",
+                             "MAINTENANCE": "maintenance", "AIRPORT_TRANSFER": "airport transfer"}.get(
+                                 offering_code, offering_name)
+        text = (template("frontdesk.started", request.guest.preferredLanguage, reference=reference)
+                if offering_code == "FRONT_DESK" else
+                template("service.started", request.guest.preferredLanguage,
+                         service=offering_name.lower(), reference=reference))
         linked_operations = [operation_id] if operation_id else []
         acknowledgements.append({
             "messageDraftId": str(uuid4()),

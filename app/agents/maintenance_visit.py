@@ -1,4 +1,5 @@
 """Coordinate access on the existing maintenance folio without blocking staff."""
+from app.agents import folios
 import json
 from zoneinfo import ZoneInfo
 
@@ -94,8 +95,8 @@ def reply(request, latest, scope=None):
         op_id = request.trigger.operationId
         if op_id or latest.operationIds:
             options = [op for op in options if op.operationId in ([op_id] if op_id else latest.operationIds)]
-        elif any(op.referenceCode and op.referenceCode in latest.text.upper() for op in options):
-            options = [op for op in options if op.referenceCode and op.referenceCode in latest.text.upper()]
+        if folios.REFERENCE.search(latest.text) or any(folios.matches(op, latest.text) for op in options):
+            options = [op for op in options if folios.matches(op, latest.text)]
         if len(options) != 1:
             return message(request, "¿A qué reporte te refieres? Responde al mensaje de ese reporte.",
                            "Which report do you mean? Reply to the message for that report.")
@@ -142,13 +143,18 @@ def receipt(request):
             or not isinstance(op, dict) or not op.get("maintenanceVisit")):
         return None
     visit = op["maintenanceVisit"]
-    es = en = ""
     started = result.toolName == "START_SERVICE"
+    urgent = visit.get("priority") == "URGENT"
+    title = {
+        "WHEN": ("Horario de visita", "Visit time"),
+        "ABSENCE": ("Acceso a tu habitación", "Room access"),
+        "DONE": ("Preferencias registradas", "Preferences saved"),
+    }.get(visit.get("next"), ("Mantenimiento", "Maintenance"))
     if started:
-        ref = op["referenceCode"]
-        urgent = visit["priority"] == "URGENT"
-        es = f"Registré el reporte {'urgente ' if urgent else ''}de mantenimiento {ref}. "
-        en = f"I logged {'an urgent' if urgent else 'a'} maintenance report, {ref}. "
+        title = (("Reporte urgente de mantenimiento", "Urgent maintenance report") if urgent
+                 else ("Recibimos tu reporte", "Maintenance report received"))
+    es = folios.header(op.get("referenceCode"), True) + f"*{title[0]}*\n\n"
+    en = folios.header(op.get("referenceCode"), False) + f"*{title[1]}*\n\n"
     if visit.get("invalidTime"):
         es += "Ese horario no es válido para tu estancia. "
         en += "That time is outside your stay or has already passed. "

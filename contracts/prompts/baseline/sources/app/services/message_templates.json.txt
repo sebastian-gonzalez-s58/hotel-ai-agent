@@ -1,23 +1,74 @@
 {
-  "version": "6",
+  "version": "7",
   "templates": {
-    "draft.cancelled": {"es": "Listo, descarté la solicitud que estabas preparando. ¿En qué más puedo ayudarte?", "en": "Done, I discarded the request you were preparing. What else can I help you with?"},
-    "draft.already_submitted": {"es": "La solicitud ya se envió o está siendo enviada. No la he cancelado. Para revisar su cancelación, indícame el folio.", "en": "The request has already been submitted or is being submitted. I have not cancelled it. Please provide its reference so we can check its cancellation."},
-    "draft.cancel_failed": {"es": "No pude cancelar el borrador. Intenta de nuevo; todavía no puedo confirmar la cancelación.", "en": "I could not cancel the draft. Please try again; I cannot confirm cancellation yet."},
-    "guest_booking.open": {"en": "Open this link to choose your service, date and time: {url}\nYour request will be sent to the staff for approval. We will send updates here.", "es": "Abre este enlace para elegir tu servicio, fecha y horario: {url}\nTu solicitud se enviará al personal para su aprobación. Te enviaremos las actualizaciones por aquí."},
-    "guest_booking.unavailable": {"en": "I could not open the booking calendar. Please try again shortly; no reservation has been submitted.", "es": "No pude abrir el calendario de reservas. Inténtalo de nuevo en un momento; no se ha enviado ninguna reservación."},
-    "guest_order.open": {"en": "Open this link to choose your items and confirm your order: {url}\nWe will send order updates here after you confirm.", "es": "Abre este enlace para elegir tus productos y confirmar tu pedido: {url}\nTe enviaremos las actualizaciones por aquí después de que confirmes."},
-    "guest_order.unavailable": {"en": "I could not open your order page. Please try again shortly; your order has not been submitted.", "es": "No pude abrir la página de tu pedido. Inténtalo de nuevo en un momento; tu pedido no se ha enviado."},
-    "greeting.named": {"en": "Hello, {name}. How can we help you today? Please choose an option from the menu.", "es": "Hola, {name}. ¿Cómo podemos ayudarte hoy? Por favor, elige una opción del menú."},
-    "greeting": {"en": "Hello. How can we help you today? Please choose an option from the menu.", "es": "Hola. ¿Cómo podemos ayudarte hoy? Por favor, elige una opción del menú."},
-    "menu.title": {"en": "Hotel services", "es": "Servicios del hotel"},
-    "menu.open": {"en": "View services", "es": "Ver servicios"},
-    "menu.faq": {"en": "Hotel questions", "es": "Preguntas frecuentes"},
-    "options.open": {"en": "View options", "es": "Ver opciones"},
-    "language.changed": {"en": "Of course. I will use this language from now on. How else can I help with your stay?", "es": "Claro. A partir de ahora te responderé en este idioma. ¿En qué más puedo ayudarte con tu estancia?"},
-    "language.changed.pending": {"en": "Of course. I will continue in this language. Your pending requests and previously recorded details have not changed.", "es": "Claro. Continuaré en este idioma. Tus solicitudes pendientes y los datos registrados previamente no han cambiado."},
-    "scope.refusal": {"en": "Sorry, I can only help with hotel services and your stay.", "es": "Lo siento, solo puedo ayudarte con los servicios del hotel y tu estancia."},
-    "scope.clarify": {"en": "Which hotel service do you need help with?", "es": "¿En qué servicio del hotel necesitas ayuda?"},
+    "draft.cancelled": {
+      "es": "Listo, descarté la solicitud que estabas preparando. ¿En qué más puedo ayudarte?",
+      "en": "Done, I discarded the request you were preparing. What else can I help you with?"
+    },
+    "draft.already_submitted": {
+      "es": "La solicitud ya se envió o está siendo enviada. No la he cancelado. Para revisar su cancelación, indícame el folio.",
+      "en": "The request has already been submitted or is being submitted. I have not cancelled it. Please provide its reference so we can check its cancellation."
+    },
+    "draft.cancel_failed": {
+      "es": "No pude cancelar el borrador. Intenta de nuevo; todavía no puedo confirmar la cancelación.",
+      "en": "I could not cancel the draft. Please try again; I cannot confirm cancellation yet."
+    },
+    "guest_booking.open": {
+      "es": "*Reservaciones*\n\nElige el servicio, la fecha y el horario. Enviaremos tu selección al equipo para su aprobación.\n\n{url}",
+      "en": "*Bookings*\n\nChoose a service, date and time. We’ll send your selection to our staff for approval.\n\n{url}"
+    },
+    "guest_booking.unavailable": {
+      "es": "No pudimos abrir el calendario. Tu solicitud no se envió.\n\nInténtalo de nuevo en unos minutos.",
+      "en": "We couldn’t open the calendar. Your request hasn’t been sent.\n\nPlease try again in a few minutes."
+    },
+    "guest_order.open": {
+      "es": "*Servicio a la habitación*\n\nElige tus platillos y envía tu pedido desde el menú.\n\n{url}\n\nTe avisaremos por aquí cuando cocina lo confirme.",
+      "en": "*Room service*\n\nChoose your dishes and place your order from the menu.\n\n{url}\n\nWe’ll let you know when the kitchen confirms your order."
+    },
+    "guest_order.unavailable": {
+      "es": "No pudimos abrir el menú. Tu pedido no se envió.\n\nInténtalo de nuevo en unos minutos.",
+      "en": "We couldn’t open the menu. Your order hasn’t been sent.\n\nPlease try again in a few minutes."
+    },
+    "greeting.named": {
+      "es": "Hola, {name}. ¿En qué podemos ayudarte hoy?",
+      "en": "Hello, {name}. How can we help you today?"
+    },
+    "greeting": {
+      "es": "Hola. ¿En qué podemos ayudarte hoy?",
+      "en": "Hello. How can we help you today?"
+    },
+    "menu.title": {
+      "en": "Hotel services",
+      "es": "Servicios del hotel"
+    },
+    "menu.open": {
+      "en": "View services",
+      "es": "Ver servicios"
+    },
+    "menu.faq": {
+      "en": "Hotel questions",
+      "es": "Preguntas frecuentes"
+    },
+    "options.open": {
+      "en": "View options",
+      "es": "Ver opciones"
+    },
+    "language.changed": {
+      "en": "Of course. I will use this language from now on. How else can I help with your stay?",
+      "es": "Claro. A partir de ahora te responderé en este idioma. ¿En qué más puedo ayudarte con tu estancia?"
+    },
+    "language.changed.pending": {
+      "en": "Of course. I will continue in this language. Your pending requests and previously recorded details have not changed.",
+      "es": "Claro. Continuaré en este idioma. Tus solicitudes pendientes y los datos registrados previamente no han cambiado."
+    },
+    "scope.refusal": {
+      "en": "Sorry, I can only help with hotel services and your stay.",
+      "es": "Lo siento, solo puedo ayudarte con los servicios del hotel y tu estancia."
+    },
+    "scope.clarify": {
+      "en": "Which hotel service do you need help with?",
+      "es": "¿En qué servicio del hotel necesitas ayuda?"
+    },
     "faq.clarify_reference": {
       "en": "Which place or service do you mean?",
       "es": "¿A qué lugar o servicio te refieres?",
@@ -32,27 +83,81 @@
       "ar": "ما المكان أو الخدمة التي تقصدها؟",
       "ru": "Какое место или какую услугу вы имеете в виду?"
     },
-    "faq.clarify_service": {"en": "What would you like to know or do with this service?", "es": "¿Qué te gustaría saber o hacer con este servicio?"},
-    "scope.invitation": {"en": "Do you need help with a hotel service?", "es": "¿Necesitas ayuda con algún servicio?"},
-    "service.started": {"en": "The {service} request has been started with reference {reference}. We will send updates through this channel; please keep an eye on your messages.", "es": "La solicitud de {service} ha sido iniciada con el folio {reference}. Recibirás actualizaciones por este medio; por favor, mantente atento."},
-    "frontdesk.started": {"en": "We have notified the front desk. Your request reference is {reference}. The team will contact you directly to help.", "es": "Hemos avisado a recepción. Tu solicitud quedó registrada con el folio {reference}. El equipo se pondrá en contacto contigo directamente para ayudarte."},
-    "capture.required": {"en": "Please provide {field}.", "es": "Por favor, indica {field}."},
-    "action.confirm": {"en": "Confirm", "es": "Confirmar"},
-    "action.change": {"en": "Make changes", "es": "Hacer cambios"},
-    "action.cancel": {"en": "Cancel", "es": "Cancelar"},
-    "order.input.clarify": {"en": "I couldn't identify all the order details. Please specify the items, their exact quantities and any changes. Your previously recorded details have not changed.", "es": "No pude identificar todos los datos del pedido. Indica los artículos, sus cantidades exactas y los cambios deseados. Los datos registrados previamente no han cambiado."},
-    "order.input.quantity": {"en": "Please include an exact quantity for each item in your order. Your previously recorded details have not changed.", "es": "Incluye una cantidad exacta para cada artículo de tu pedido. Los datos registrados previamente no han cambiado."},
-    "order.input.pending_quantity": {"en": "What exact quantity would you like for each of these items?", "es": "¿Qué cantidad exacta deseas de cada uno de estos artículos?"},
-    "order.input.unavailable": {"en": "Sorry, a temporary error prevented me from processing your order message. Your previously recorded details have not changed. Please resend this message in a moment.", "es": "Lo siento, un error temporal me impidió procesar el mensaje de tu pedido. Los datos registrados previamente no han cambiado. Por favor, vuelve a enviar este mensaje en un momento."},
-    "order.replacement": {"en": "Please send your complete updated order, including every item, quantity and modification.", "es": "Por favor indica nuevamente tu pedido completo con los cambios. Incluye todos los productos, cantidades y modificaciones."},
-    "order.change": {"en": "Tell us what to change, or send the full new order. We will keep the details you do not change.", "es": "Indica qué deseas cambiar o escribe el nuevo pedido completo. Conservaremos los datos que no cambies."},
-    "order.cancelled": {"en": "The room-service order was cancelled.", "es": "El pedido de servicio a la habitación fue cancelado."},
-    "order.kitchen.change": {"en": "The kitchen has requested a change to your order. You can change it or cancel it completely.", "es": "Cocina solicitó un cambio en tu pedido. Puedes modificarlo o cancelarlo por completo."},
-    "order.kitchen.title": {"en": "Change requested", "es": "Cambio solicitado"},
-    "order.cancel": {"en": "Cancel order", "es": "Cancelar pedido"},
+    "faq.clarify_service": {
+      "en": "What would you like to know or do with this service?",
+      "es": "¿Qué te gustaría saber o hacer con este servicio?"
+    },
+    "scope.invitation": {
+      "en": "Do you need help with a hotel service?",
+      "es": "¿Necesitas ayuda con algún servicio?"
+    },
+    "service.started": {
+      "es": "Folio: {reference}\n\n*Recibimos tu solicitud de {service}*\n\nTe avisaremos por aquí cuando tengamos novedades.",
+      "en": "Reference: {reference}\n\n*We received your {service} request*\n\nWe’ll keep you updated here."
+    },
+    "frontdesk.started": {
+      "es": "Folio: {reference}\n\n*Avisamos a recepción*\n\nEl equipo se pondrá en contacto contigo para ayudarte.",
+      "en": "Reference: {reference}\n\n*We notified the front desk*\n\nThe team will contact you to help."
+    },
+    "capture.required": {
+      "en": "Please provide {field}.",
+      "es": "Por favor, indica {field}."
+    },
+    "action.confirm": {
+      "en": "Confirm",
+      "es": "Confirmar"
+    },
+    "action.change": {
+      "en": "Make changes",
+      "es": "Hacer cambios"
+    },
+    "action.cancel": {
+      "en": "Cancel",
+      "es": "Cancelar"
+    },
+    "order.input.clarify": {
+      "en": "I couldn't identify all the order details. Please specify the items, their exact quantities and any changes. Your previously recorded details have not changed.",
+      "es": "No pude identificar todos los datos del pedido. Indica los artículos, sus cantidades exactas y los cambios deseados. Los datos registrados previamente no han cambiado."
+    },
+    "order.input.quantity": {
+      "en": "Please include an exact quantity for each item in your order. Your previously recorded details have not changed.",
+      "es": "Incluye una cantidad exacta para cada artículo de tu pedido. Los datos registrados previamente no han cambiado."
+    },
+    "order.input.pending_quantity": {
+      "en": "What exact quantity would you like for each of these items?",
+      "es": "¿Qué cantidad exacta deseas de cada uno de estos artículos?"
+    },
+    "order.input.unavailable": {
+      "en": "Sorry, a temporary error prevented me from processing your order message. Your previously recorded details have not changed. Please resend this message in a moment.",
+      "es": "Lo siento, un error temporal me impidió procesar el mensaje de tu pedido. Los datos registrados previamente no han cambiado. Por favor, vuelve a enviar este mensaje en un momento."
+    },
+    "order.replacement": {
+      "es": "¿Qué te gustaría pedir en su lugar?",
+      "en": "What would you like to order instead?"
+    },
+    "order.change": {
+      "es": "¿Qué te gustaría cambiar? Conservaremos el resto de tu pedido.",
+      "en": "What would you like to change? We’ll keep the rest of your order."
+    },
+    "order.cancelled": {
+      "en": "The room-service order was cancelled.",
+      "es": "El pedido de servicio a la habitación fue cancelado."
+    },
+    "order.kitchen.change": {
+      "en": "The kitchen has requested a change to your order. You can change it or cancel it completely.",
+      "es": "Cocina solicitó un cambio en tu pedido. Puedes modificarlo o cancelarlo por completo."
+    },
+    "order.kitchen.title": {
+      "en": "Change requested",
+      "es": "Cambio solicitado"
+    },
+    "order.cancel": {
+      "en": "Cancel order",
+      "es": "Cancelar pedido"
+    },
     "faq.handoff": {
-      "en": "To give you an accurate answer, the hotel team will review your question and reply here in this chat. You can continue using our services in the meantime.",
-      "es": "Para darte una respuesta precisa, el equipo del hotel revisará tu consulta y te responderá por este chat. Puedes seguir usando nuestros servicios mientras tanto.",
+      "en": "*Let us check for you*\n\nOur team will look into your question and reply here.",
+      "es": "*Déjanos consultarlo*\n\nEl equipo del hotel revisará tu pregunta y te responderá por aquí.",
       "pt": "Encaminhei sua pergunta à equipe do hotel. A resposta será enviada aqui no chat.",
       "fr": "J’ai transmis votre question à l’équipe de l’hôtel. Elle vous répondra ici, dans cette conversation.",
       "de": "Ich habe Ihre Frage an das Hotelteam weitergeleitet. Sie erhalten die Antwort hier im Chat.",
@@ -65,8 +170,8 @@
       "ru": "Я передал ваш вопрос сотрудникам отеля. Они ответят вам в этом чате."
     },
     "faq.handoff_live_status": {
-      "en": "I can’t confirm the current status. I’ve asked the hotel team to check and reply here.",
-      "es": "No puedo confirmar el estado en este momento. Le pedí al equipo del hotel que lo revise y te responda por este chat.",
+      "en": "*Let us check for you*\n\nOur team will check the current status and reply here.",
+      "es": "*Vamos a verificarlo*\n\nEl equipo del hotel revisará cómo está el servicio en este momento y te responderá por aquí.",
       "pt": "Não consigo confirmar a situação neste momento. Pedi à equipe do hotel que verifique e responda aqui.",
       "fr": "Je ne peux pas confirmer la situation actuelle. J’ai demandé à l’équipe de l’hôtel de vérifier et de vous répondre ici.",
       "de": "Ich kann den aktuellen Status nicht bestätigen. Ich habe das Hotelteam gebeten, nachzusehen und Ihnen hier zu antworten.",
@@ -78,11 +183,39 @@
       "ar": "لا أستطيع تأكيد الوضع الحالي. طلبت من فريق الفندق التحقق والرد عليك هنا.",
       "ru": "Я не могу подтвердить текущую ситуацию. Я попросил сотрудников отеля уточнить её и ответить вам в этом чате."
     },
-    "request.error": {"en": "I'm sorry, we couldn't process your message. Please try again in a few minutes.", "es": "Lo siento, no pudimos procesar tu mensaje. Por favor, intenta de nuevo en unos minutos."},
-    "request.reminder": {"en": "A response is pending for request {reference}. Please let us know how you wish to continue.", "es": "Hay una respuesta pendiente para la solicitud con folio {reference}. Por favor, indícanos cómo deseas continuar."},
-    "request.update": {"en": "Update on request {reference}: {message}", "es": "Actualización de la solicitud con folio {reference}: {message}"},
-    "order.location.room": {"en": "Room", "es": "Habitación"},
-    "order.location.pool": {"en": "Pool", "es": "Alberca"},
-    "order.location.swimming_pool": {"en": "Swimming pool", "es": "Piscina"}
+    "request.error": {
+      "en": "I'm sorry, we couldn't process your message. Please try again in a few minutes.",
+      "es": "Lo siento, no pudimos procesar tu mensaje. Por favor, intenta de nuevo en unos minutos."
+    },
+    "request.reminder": {
+      "es": "Folio: {reference}\n\n*Esperamos tu respuesta*\n\n¿Cómo te gustaría continuar?",
+      "en": "Reference: {reference}\n\n*We’re waiting for your reply*\n\nHow would you like to proceed?"
+    },
+    "request.update": {
+      "es": "Folio: {reference}\n\n{message}",
+      "en": "Reference: {reference}\n\n{message}",
+      "pt": "Protocolo: {reference}\n\n{message}",
+      "fr": "Référence: {reference}\n\n{message}",
+      "it": "Riferimento: {reference}\n\n{message}",
+      "de": "Referenz: {reference}\n\n{message}",
+      "ko": "접수 번호: {reference}\n\n{message}",
+      "ar": "رقم الطلب: {reference}\n\n{message}",
+      "nl": "Referentie: {reference}\n\n{message}",
+      "ru": "Номер заявки: {reference}\n\n{message}",
+      "ja": "受付番号: {reference}\n\n{message}",
+      "zh": "编号: {reference}\n\n{message}"
+    },
+    "order.location.room": {
+      "en": "Room",
+      "es": "Habitación"
+    },
+    "order.location.pool": {
+      "en": "Pool",
+      "es": "Alberca"
+    },
+    "order.location.swimming_pool": {
+      "en": "Swimming pool",
+      "es": "Piscina"
+    }
   }
 }
