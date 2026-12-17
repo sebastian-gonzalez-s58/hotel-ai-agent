@@ -96,7 +96,7 @@ class DynamicTests(unittest.TestCase):
     @patch("app.services.catalog_import.render_source")
     @patch("app.services.catalog_import.load_source")
     def test_rendered_sections_and_price_adjustments(self,loader,browser):
-        from app.services.catalog_browser import allowed_host, menu_rows
+        from app.services.catalog_browser import allowed_host
         url="https://hotel.example/"
         self.assertTrue(allowed_host("hotel.example","menu.hotel.example"))
         self.assertFalse(allowed_host("hotel.example","hotel.example.invalid"))
@@ -104,9 +104,15 @@ class DynamicTests(unittest.TestCase):
         product=dict(id=91,name="Café",local_price=50,currency="MX$",active=1,aggregates=[7],
                      variations=[dict(type="Tamaño",name="Chico",price=55,active=1),
                                  dict(type="Tamaño",name="Grande",price=80,active=1)])
-        rows=menu_rows([dict(name="Bebidas",items=[product])],[dict(id=7,type="standard",name="Leche",local_price=12)])
-        browser.return_value=[dict(title=title,rows=rows) for title in ("Almuerzo","Cena")]
-        doc=analyze(request(url))
+        documents=[[dict(name="Bebidas",items=[product])],[dict(id=7,type="standard",name="Leche",local_price=12)]]
+        browser.return_value=[dict(title=title,documents=documents,text="Café de la casa") for title in ("Almuerzo","Cena")]
+        schema={"maps":[{"table":"T2","fields":{"name":"name","category":"../name","code":"id","price":"local_price"},
+                 "options":[{"table":"T3","kind":"variant","mode":"total","fields":{"name":"name","price":"price","group":"type"}},
+                            {"table":"T4","kind":"extra","mode":"delta","from":"aggregates","to":"id","fields":{"name":"name","price":"local_price"}}]}]}
+        with patch("app.services.catalog_import.call_openai_json_result") as model:
+            model.return_value=SimpleNamespace(payload=schema,usage=SimpleNamespace(input_tokens=50,output_tokens=10))
+            doc=analyze(request(url))
+            self.assertEqual(1,model.call_count)
         row,=doc['rows']
         self.assertEqual('55',row['price'])
         self.assertEqual(['0','25','12'],[o['extra'] for o in row['options']])
@@ -145,12 +151,16 @@ class DynamicTests(unittest.TestCase):
         self.assertEqual("browser",fetch(url,2000)[0])
 
     def test_recognize_data_without_matching_host_or_api_path(self):
-        from app.services.catalog_browser import structured_rows
-        data=b'{"categories":[{"name":"Spa","products":[{"id":91,"name":"Facial","price":450,"currency":"USD"}]}]}'
-        row,=structured_rows([b"invalid",data],"Book a facial for $450")
+        from app.services.catalog_mapping import Collections, MappingError
+        schema={"maps":[{"table":"T3","fields":{"name":"name","category":"../name","price":"price"}}]}
+        data={"categories":[{"name":"Spa","products":[{"id":91,"name":"Facial","price":450,"currency":"USD"}]}]}
+        tables=Collections()
+        tables.add(0,[data],"Book a facial for $450")
+        row,=tables.apply(schema)[0]
         self.assertEqual(("Facial","Spa","450"),(row["name"],row["category"],row["price"]))
-        self.assertEqual([],structured_rows([data],"Room service breakfast"))
-        self.assertEqual([],structured_rows([b'{"items":[{"id":"1","title":"Coffee"}]}'],"Coffee"))
+        tables.add(1,[data],"Room service breakfast")
+        with self.assertRaises(MappingError):
+            tables.apply(schema)
 
     @unittest.skipUnless(os.environ.get("CATALOG_BROWSER_TEST")=="1","Requires local Playwright Firefox")
     @patch("app.services.catalog_browser.public_get")

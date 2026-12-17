@@ -188,7 +188,7 @@ def fetch(url, remaining):
             if b"<script" not in data.lower() or re.search(rb"(?i)type=[\"']?password|verify you are human|just a moment\.\.\.",data):
                 raise
             text=b""
-        if re.search(rb"<script\b(?![^>]*\btype=['\"]application/(?:ld\+)?json['\"])", data, re.I):
+        if re.search(rb"<script\b",data,re.I):
             return "browser",url.encode(),len(data)
         return "txt",text,len(data)
     if not ext:
