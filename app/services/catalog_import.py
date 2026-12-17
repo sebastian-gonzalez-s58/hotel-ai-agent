@@ -1,7 +1,9 @@
 """Staff-only staging. Produces proposals, with no catalog or conversation access."""
 import json
+import base64
 import time
-from app.services.catalog_urls import load_source, MAX_BYTES
+from urllib.parse import urlsplit
+from app.services.catalog_urls import load_source, render_source, MAX_BYTES
 import re
 from uuid import UUID
 from pydantic import BaseModel, Field
@@ -55,7 +57,9 @@ def analyze(req):
     raw=[]
     notes=[]
     questions=[]
-    deadline=time.monotonic()+15
+    deadline=time.monotonic()+58
+    labels=[u.name for u in req.files]
+    dynamic={}
     uploads=list(req.files)
     remaining=MAX_BYTES-sum(len(f.content)//4*3-f.content[-2:].count('=') for f in uploads)
     if remaining<0:
@@ -65,10 +69,32 @@ def analyze(req):
             ext,content,size=load_source(url=url,remaining=remaining,timeout=min(10,deadline-time.monotonic()))
         except ValueError as exc:
             raise ValueError(f"Enlace {n}: {exc}") from None
-        remaining-=size
-        uploads.append(Upload(name=f"Enlace {n}.{ext}",content=content))
+        origin=f"Enlace {n} · {urlsplit(url).hostname}"
+        if ext=="browser":
+            sections=render_source(base64.b64decode(content).decode(),deadline-time.monotonic())
+            remaining-=max(size,len(json.dumps(sections,ensure_ascii=False).encode()))
+            for section in sections:
+                dynamic[len(uploads)]=section
+                labels.append(origin+" · "+section["title"])
+                uploads.append(Upload(name=labels[-1][:180],content=""))
+        else:
+            remaining-=size
+            labels.append(origin)
+            uploads.append(Upload(name=f"Enlace {n}.{ext}",content=content))
+        if remaining<0:
+            raise ValueError("Los documentos superan los 3 MB.")
     for idx,upload in enumerate(uploads):
         try:
+            if idx in dynamic:
+                section=dynamic[idx]
+                if "rows" in section:
+                    for i,row in enumerate(section["rows"],1):
+                        raw.append({**row,"source":{"file":idx,"sheet":section["title"],"row":i}})
+                    if len(raw)>MAX_ROWS:
+                        raise ValueError("Máximo 500 filas por importación")
+                else:
+                    notes.append({"file":idx,"text":section["text"]})
+                continue
             if upload.name.lower().endswith('.pdf'):
                 _,text,_=load_source(pdf=upload.content,timeout=min(8,deadline-time.monotonic()))
                 data=unpack(Upload(name="documento.txt",content=text))
@@ -152,7 +178,8 @@ def analyze(req):
         alcohol=norm(r.get('alcohol',''))
         opts=r.get('options') or (r.get('variants') if isinstance(r.get('variants'),list) else [])
         opts=[{'name':str(x.get('name','')).strip(),'group':str(x.get('group','Opciones')),
-               'extra':number(x.get('extra',x.get('priceAdjustment')))} for x in opts if isinstance(x,dict)]
+               'extra':number(x.get('extra',x.get('priceAdjustment'))),
+               **({'kind':x['kind']} if r['source']['file'] in dynamic and x.get('kind') in ('extra','variant') else {})} for x in opts if isinstance(x,dict)]
         variants=str(r.get('variants') or '0')
         count=int(variants) if re.fullmatch('[0-9]{1,4}',variants) else len(opts)
         row=dict(code=code, name=str(r.get('name') or '').strip(),category=str(r.get('category') or '').strip(),
@@ -162,6 +189,8 @@ def analyze(req):
                  available=True if status in ('alaventa','activo','disponible','si','true','1') else
                  False if status in ('agotado','inactivo','nodisponible','no','false','0') else None,
                  variants=count, options=opts, warnings=[],sources=[r['source']],inferred=bool(r.get('inferred')))
+        if r['source']['file'] in dynamic and not row['inferred']:
+            row['warnings'].extend(r.get("sourceWarnings",[]))
         if r['source']['file']>=len(req.files) and row['inferred']:
             row['warnings'].append('Confirma los datos interpretados de la página o documento enlazado.')
         if r.get('offer') is not None:
@@ -189,4 +218,7 @@ def analyze(req):
         result[code]['sources'].append(r['source'])
     if len(result)>MAX_ROWS:
         raise ValueError("Máximo 500 artículos")
-    return dict(rows=list(result.values()),questions=questions,usage=usage)
+    out=dict(rows=list(result.values()),questions=questions,usage=usage)
+    if dynamic:
+        out["files"]=labels
+    return out

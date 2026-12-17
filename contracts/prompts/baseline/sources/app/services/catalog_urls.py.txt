@@ -1,6 +1,7 @@
 """Read-only, bounded public catalog sources. Do not forward app credentials or cookies."""
 import base64
 import http.client
+from functools import lru_cache
 import ipaddress
 import json
 import re
@@ -8,6 +9,10 @@ import socket
 import ssl
 import subprocess
 import sys
+import os
+import signal
+import tempfile
+import time
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urljoin, urlsplit
@@ -124,16 +129,22 @@ def extract_html(data, charset):
     return text.encode()
 
 
-def fetch(url, remaining):
-    url = sheet_export(url)
+@lru_cache(maxsize=1)
+def tls():
+    return ssl.create_default_context()
+
+
+def public_get(url, remaining, *, allowed=None):
     for _ in range(4):
         host, parts = public_parts(url)
+        if allowed and not allowed(host):
+            raise ValueError("El recurso está fuera del sitio público.")
         if host == "accounts.google.com":
             raise ValueError("Google solicita acceso. Comparte una hoja pública o sube el archivo.")
         target = quote(parts.path or "/", safe="/:@%+!$&'()*,-.;=_~")
         if parts.query:
             target += "?" + quote(parts.query, safe="/?:@%+!$&'()*,-.;=_~")
-        conn = PublicConnection(host, timeout=5, context=ssl.create_default_context())
+        conn = PublicConnection(host, timeout=5, context=tls())
         try:
             conn.request("GET", target, headers={"User-Agent":"ChatbotInn-CatalogImport/1.0","Accept-Encoding":"identity"})
             with conn.getresponse() as response:
@@ -153,21 +164,38 @@ def fetch(url, remaining):
                 if len(data)>remaining or not data:
                     raise ValueError("El documento está vacío o supera el límite de 3 MB.")
                 mime = response.headers.get_content_type()
-                ext = TYPES.get(mime)
-                if not ext and mime in ("application/octet-stream", "text/plain", "application/vnd.ms-excel"):
-                    ext = (response.headers.get_filename() or parts.path).rsplit(".",1)[-1].lower()
-                    if ext not in ("csv","tsv","json","txt","xlsx","docx","pdf"):
-                        ext = "txt" if mime=="text/plain" else None
-                if ext == "html":
-                    if host == "docs.google.com":
-                        raise ValueError("La hoja no es pública. Sube el archivo o revisa los permisos.")
-                    return "txt", extract_html(data, response.headers.get_content_charset()),len(data)
-                if not ext:
-                    raise ValueError("Formato no compatible. Usa una página web, un PDF con texto o una tabla.")
-                return ext,data,len(data)
+                return url, data, response.headers
         finally:
             conn.close()
     raise ValueError("Demasiadas redirecciones. Pega el enlace final.")
+
+
+def fetch(url, remaining):
+    url, data, headers = public_get(sheet_export(url), remaining)
+    host, parts = public_parts(url)
+    mime = headers.get_content_type()
+    ext = TYPES.get(mime)
+    if not ext and mime in ("application/octet-stream", "text/plain", "application/vnd.ms-excel"):
+        ext = (headers.get_filename() or parts.path).rsplit(".",1)[-1].lower()
+        if ext not in ("csv","tsv","json","txt","xlsx","docx","pdf"):
+            ext = "txt" if mime=="text/plain" else None
+    if ext == "html":
+        if host == "docs.google.com":
+            raise ValueError("La hoja no es pública. Sube el archivo o revisa los permisos.")
+        try:
+            text = extract_html(data, headers.get_content_charset())
+        except ValueError:
+            if b"<script" not in data.lower() or re.search(rb"(?i)type=[\"']?password|verify you are human|just a moment\.\.\.",data):
+                raise
+            text=b""
+        if (b"<script" in data.lower() and
+            (len(text)<200 or b"menudigitalonline.com" in host.encode()
+             or (len(text)<1200 and not re.search(rb"\d[.,]\d\d|\$\s*\d",text)))):
+            return "browser",url.encode(),len(data)
+        return "txt",text,len(data)
+    if not ext:
+        raise ValueError("Formato no compatible. Usa una página web, un PDF con texto o una tabla.")
+    return ext,data,len(data)
 
 
 def read_pdf(data):
@@ -184,6 +212,67 @@ def read_pdf(data):
     if not text.strip():
         raise ValueError("El PDF no tiene texto seleccionable. Sube una tabla o pega el contenido.")
     return text.encode()
+
+
+def render_source(url, timeout):
+    """No application environment or persistent browser state in the renderer."""
+    worker=Path(__file__).resolve().with_name("catalog_browser.py")
+    linux=sys.platform.startswith("linux")
+    with worker.open("rb") as lock, tempfile.TemporaryDirectory(prefix="catalog-") as work:
+        env={k:os.environ[k] for k in ("PATH","SystemRoot","WINDIR","PLAYWRIGHT_BROWSERS_PATH","LANG") if k in os.environ}
+        env.update(HOME=work,TMPDIR=work,TEMP=work,TMP=work)
+        launch={}
+        if linux:
+            import fcntl
+            import pwd
+            try:
+                fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise ValueError("Otra página está en análisis. Inténtalo de nuevo en un minuto.") from None
+            if os.getuid()==0:
+                account=pwd.getpwnam("catalogreader")
+                os.chown(work,account.pw_uid,account.pw_gid)
+                launch.update(user=account.pw_uid,group=account.pw_gid,extra_groups=[])
+        with subprocess.Popen([sys.executable,"-I",str(worker)],env=env,cwd=work,
+                stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+                start_new_session=linux,**launch) as process:
+            try:
+                payload=json.dumps({"url":url}).encode()
+                deadline=time.monotonic()+timeout
+                while True:
+                    try:
+                        result,_=process.communicate(payload,timeout=.4)
+                        break
+                    except subprocess.TimeoutExpired:
+                        payload=None
+                        if time.monotonic()>deadline:
+                            raise ValueError("La página tardó demasiado. Prueba el enlace de una sola sección.")
+                        if linux and memory_pressure():
+                            raise ValueError("Memoria insuficiente. Importa una sección a la vez.")
+            finally:
+                if linux:
+                    try:
+                        os.killpg(process.pid,signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                elif process.poll() is None:
+                    process.kill()
+            if process.returncode or not result or len(result)>MAX_BYTES:
+                raise ValueError("No se pudo leer el menú interactivo. Prueba una sección o un archivo.")
+            parsed=json.loads(result)
+            if isinstance(parsed,dict) or not parsed:
+                raise ValueError(parsed.get("error","No hay secciones.") if parsed else "No hay secciones.")
+            return parsed
+
+
+def memory_pressure():
+    root=Path("/sys/fs/cgroup")
+    try:
+        limit=int((root/"memory.max").read_text())
+        stats=dict(line.split() for line in (root/"memory.stat").read_text().splitlines())
+        return int(stats["anon"])+int(stats.get("shmem","0"))>limit-40*1024*1024
+    except (OSError,ValueError,KeyError):
+        return False
 
 
 def load_source(*, url=None, pdf=None, remaining=MAX_BYTES, timeout=12):
