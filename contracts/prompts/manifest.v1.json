@@ -769,6 +769,30 @@
         "effective/boundary/V2_CATALOG_MATCH/*"
       ],
       "coverage_note": "Strict catalog selections are exercised by deterministic unit journeys and opt-in synthetic live evaluation; legacy conversation replays retain their historical fixture catalogs."
+    },
+    {
+      "id": "PR-014",
+      "name": "Importación de catálogos por el equipo",
+      "rule_ids": [
+        "BC-001",
+        "BC-002",
+        "BC-003"
+      ],
+      "case_ids": [
+        "SC-001-split-quantity",
+        "SC-002-partial-basket",
+        "SC-003-spa-split-time"
+      ],
+      "sources": [
+        "app/services/catalog_import.py"
+      ],
+      "unit_files": [
+        "tests/test_catalog_import.py"
+      ],
+      "effective_globs": [
+        "sources/app/services/catalog_import.py.txt"
+      ],
+      "coverage_note": "The import unit suite covers staff proposals. Guest ordering and booking replays check isolation from unpublished catalog rows."
     }
   ],
   "scope": "local-sandbox",
