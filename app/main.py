@@ -116,6 +116,22 @@ v2_router = APIRouter(
 )
 
 
+from app.services.catalog_import import ImportRequest, analyze as analyze_catalog
+
+
+@v2_router.post("/catalog-imports")
+def catalog_import(request: ImportRequest,
+                   timestamp: str | None = Header(default=None, alias="X-ChatbotInn-Timestamp"),
+                   idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+                   request_id: str | None = Header(default=None, alias="X-Request-Id")):
+    verify_v2_request_headers(timestamp=timestamp, idempotency_key=idempotency_key,
+                              request_id=request_id, agent_turn_id=str(request.requestId))
+    try:
+        return analyze_catalog(request)
+    except ValueError as error:
+        return {"error": str(error)[:240]}
+
+
 @v2_router.post("/localizations", response_model=LocalizationResponse)
 async def localize_outbound_notification(
     request: LocalizationRequest,
