@@ -111,6 +111,7 @@ class ConversationTaskSnapshot(StrictModel):
 class OperationSnapshot(StrictModel):
     operationId: UUID
     referenceCode: str | None = Field(default=None, max_length=32)
+    legacyReferenceCode: str | None = Field(default=None, max_length=32, exclude=True)
     offeringCode: str = Field(min_length=1, max_length=100)
     lifecycle: Literal[
         "ACTIVE", "WAITING_FOR_GUEST", "WAITING_FOR_STAFF", "COMPLETED", "CANCELLED", "FAILED"

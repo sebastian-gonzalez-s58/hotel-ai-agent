@@ -39,7 +39,7 @@ class MaintenanceRecurrenceTest(unittest.TestCase):
         return request
 
     def test_old_negative_button_requires_fresh_confirmation_in_both_languages(self):
-        for locale,phrase in [('es-MX','nuevo folio'),('en','new request')]:
+        for locale,phrase in [('es-MX','otro reporte'),('en','another report')]:
             request=self.request(locale);response=self.run_turn(request)
             self.assertEqual([],response.toolCalls)
             self.assertIn(phrase,response.messages[0].text)
@@ -102,7 +102,7 @@ class MaintenanceRecurrenceTest(unittest.TestCase):
         message.interactionReplyId=message.interactionReplyId.replace('NOT_RESOLVED','RESOLVED')
         response=self.run_turn(request)
         self.assertEqual([],response.toolCalls)
-        self.assertIn('ya estaba registrada',response.messages[0].text)
+        self.assertIn('Ya habíamos registrado',response.messages[0].text)
 
     def test_an_old_broken_issue_description_is_not_reused(self):
         request=self.request();request.trigger.eventPayload['maintenanceButtonContext']['source']['input']={'issue':'Not resolved'}

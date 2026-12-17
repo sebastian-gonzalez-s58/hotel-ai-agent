@@ -1295,10 +1295,10 @@ class V2TurnPlannerTest(unittest.TestCase):
 
         self.assertEqual("RESPONSE_READY", second.disposition)
         self.assertEqual("HANDOFF", second.messages[0].purpose)
-        self.assertIn("te responderá por este chat", second.messages[0].text)
+        self.assertIn("te responderá por aquí", second.messages[0].text)
         self.assertNotIn("asistente virtual", second.messages[0].text)
         self.assertIn("equipo del hotel", second.messages[0].text)
-        self.assertNotIn("FAQ-20260828-DEF67890", second.messages[0].text)
+        self.assertTrue(second.messages[0].text.startswith("Folio: FAQ-20260828-DEF67890\n\n"))
         openai_call.assert_not_called()
 
     @patch("app.agents.v2_turn_planner.call_openai_json_result")
@@ -1346,7 +1346,7 @@ class V2TurnPlannerTest(unittest.TestCase):
 
         self.assertEqual("RESPONSE_READY", second.disposition)
         self.assertEqual("HANDOFF", second.messages[0].purpose)
-        self.assertIn("te responderá por este chat", second.messages[0].text)
+        self.assertIn("te responderá por aquí", second.messages[0].text)
         self.assertNotIn("asistente virtual", second.messages[0].text)
         openai_call.assert_not_called()
 
@@ -1550,9 +1550,8 @@ class V2TurnPlannerTest(unittest.TestCase):
         self.assertNotIn("barbacoa ancestral", normalized["messages"][0]["text"])
         self.assertEqual(
             (
-                "La solicitud de servicio a la habitacion ha sido iniciada con el folio "
-                "REQ-20260824-ABC12345. Recibirás actualizaciones por este medio; "
-                "por favor, mantente atento."
+                "Folio: REQ-20260824-ABC12345\n\n*Recibimos tu solicitud de servicio a la habitacion*"
+                "\n\nTe avisaremos por aquí cuando tengamos novedades."
             ),
             normalized["messages"][0]["text"],
         )

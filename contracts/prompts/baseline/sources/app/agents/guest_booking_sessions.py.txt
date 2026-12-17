@@ -24,9 +24,9 @@ def plan_guest_booking_session(request, latest, state, *, selected_code=None, sc
         text = template("guest_booking.open", request.guest.preferredLanguage, url=url) if valid else template(
             "guest_booking.unavailable", request.guest.preferredLanguage)
         if valid and data.get("amendment"):
-            text = (f"Choose another time or a different service here: {url}. Your selection will return to the hotel for review under the same reference."
+            text = (f"*Choose another option*\n\nSelect a different time or service for the hotel to review under the same reference.\n\n{url}"
                     if request.guest.preferredLanguage.lower().startswith("en") else
-                    f"Elige otro horario o un servicio diferente aquí: {url}. Enviaremos tu selección al hotel para revisión con el mismo folio.")
+                    f"*Busca otra opción*\n\nElige otro horario o servicio. El hotel revisará tu selección con el mismo folio.\n\n{url}")
         return {"disposition": "RESPONSE_READY", "messages": [{"purpose": "ANSWER", "text": text,
                 "language": request.guest.preferredLanguage, "operationIds": [], "conversationTaskIds": []}],
                 "updated_summary": _summary(state, code) if valid and not data.get("amendment") else request.conversation.summary}

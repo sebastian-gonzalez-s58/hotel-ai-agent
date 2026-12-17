@@ -118,7 +118,7 @@ class FrontDeskTurnsTest(unittest.TestCase):
             self.assertEqual([], message.conversationTaskIds)
             self.assertIsNone(message.interaction)
             self.assertIn(result.result["referenceCode"], message.text)
-            self.assertIn("contacto contigo directamente" if language == "es-MX" else "contact you directly", message.text)
+            self.assertIn("contacto contigo para ayudarte" if language == "es-MX" else "contact you to help", message.text)
 
     def test_success_clears_legacy_front_desk_capture_without_erasing_other_state(self):
         request = front_desk_request()

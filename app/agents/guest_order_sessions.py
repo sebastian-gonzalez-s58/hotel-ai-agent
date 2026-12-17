@@ -25,9 +25,9 @@ def plan_guest_order_session(request, latest, state, *, selected_code=None, scop
         text = template("guest_order.open", request.guest.preferredLanguage, url=url) if valid else template(
             "guest_order.unavailable", request.guest.preferredLanguage)
         if valid and data.get("amendment"):
-            text = (f"Your order is already loaded. Edit your items or options and send the changes to the kitchen here: {url}"
+            text = (f"*Update your order*\n\nYour items are saved. Edit your choices and send the changes to the kitchen.\n\n{url}"
                     if request.guest.preferredLanguage.lower().startswith("en") else
-                    f"Tu pedido ya está cargado. Edita los artículos o complementos y envía los cambios a cocina aquí: {url}")
+                    f"*Actualiza tu pedido*\n\nGuardamos tu selección. Ajusta los artículos o complementos y envía los cambios a cocina.\n\n{url}")
         return {"disposition": "RESPONSE_READY", "messages": [{"purpose": "ANSWER", "text": text,
                 "language": request.guest.preferredLanguage, "operationIds": [], "conversationTaskIds": []}],
                 "updated_summary": _summary(state, code) if valid and not data.get("amendment") else request.conversation.summary}

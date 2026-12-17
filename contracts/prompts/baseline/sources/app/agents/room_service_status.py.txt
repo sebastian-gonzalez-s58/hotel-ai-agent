@@ -2,6 +2,7 @@
 
 This module never authorizes a mutation or selects the newest order by recency.
 """
+from app.agents import folios
 import re
 
 
@@ -18,14 +19,13 @@ def resolve_order(request, latest, *, button):
         context = request.trigger.eventPayload.get('roomServiceButtonContext', {})
         operation_id = context.get('operationId') if isinstance(context, dict) else None
         return operations.get(operation_id)
-    references = [o for o in operations.values() if o.referenceCode and re.search(
-        r'(?<![\w-])' + re.escape(o.referenceCode) + r'(?![\w-])', latest.text, re.IGNORECASE)]
+    references = [o for o in operations.values() if folios.matches(o, latest.text)]
     if len(references) == 1:
         return references[0]
     if references:
         return None
     # An unmatched explicit folio must never fall back to a different order.
-    if re.search(r'\bREQ-[\w-]+', latest.text, re.IGNORECASE):
+    if folios.REFERENCE.search(latest.text):
         return None
     if len(latest.operationIds) == 1:
         return operations.get(str(latest.operationIds[0]))
@@ -45,9 +45,8 @@ def status_message(request, operation, action, *, button=False):
                 if es else 'I cannot identify which order you want to change or cancel. I made no changes. Please provide its reference.')
         ids = []
     else:
-        label = (f'Tu pedido de room service ({operation.referenceCode})' if es else
-                 f'Your room-service order ({operation.referenceCode})') if operation.referenceCode else (
-                     'Tu pedido de room service' if es else 'Your room-service order')
+        label = folios.header(operation.referenceCode, es) + (
+            '*Servicio a la habitación*\n\nTu pedido' if es else '*Room service*\n\nYour order')
         terminal = operation.lifecycle in {'COMPLETED', 'CANCELLED', 'FAILED'}
         if operation.lifecycle == 'COMPLETED' and operation.detailedStatus == 'DELIVERED':
             text = (f'{label} ya fue entregado, por lo que no es posible {verb}.' if es else
@@ -92,7 +91,7 @@ def existing_order_message(request, latest, scope, capture_state):
             or scope.existingOrderConfidence < .9 or scope.separateRequest or scope.containsUnrelatedTopic):
         return None
     operation = resolve_order(request, latest, button=False)
-    explicit_reference = operation and operation.referenceCode and operation.referenceCode.casefold() in latest.text.casefold()
+    explicit_reference = operation and folios.matches(operation, latest.text)
     # Preserve draft editing and kitchen-requested replacement/cancellation workflows.
     if capture_state.get('pendingOffering') and not explicit_reference:
         return None
