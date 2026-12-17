@@ -90,3 +90,47 @@ class URLTests(unittest.TestCase):
         self.assertEqual(0,row["sources"][0]["file"])
         self.assertTrue(row["warnings"])
         self.assertNotIn("private",str(model.call_args))
+
+class DynamicTests(unittest.TestCase):
+    @patch("app.services.catalog_import.render_source")
+    @patch("app.services.catalog_import.load_source")
+    def test_rendered_sections_and_price_adjustments(self,loader,browser):
+        from app.services.catalog_browser import allowed_host, menu_rows
+        url="https://hotel.example/"
+        self.assertTrue(allowed_host("hotel.example","menu.hotel.example"))
+        self.assertFalse(allowed_host("hotel.example","hotel.example.invalid"))
+        loader.return_value=("browser",base64.b64encode(url.encode()).decode(),127)
+        product=dict(id=91,name="Café",local_price=50,currency="MX$",active=1,aggregates=[7],
+                     variations=[dict(type="Tamaño",name="Chico",price=55,active=1),
+                                 dict(type="Tamaño",name="Grande",price=80,active=1)])
+        rows=menu_rows([dict(name="Bebidas",items=[product])],[dict(id=7,type="standard",name="Leche",local_price=12)])
+        browser.return_value=[dict(title=title,rows=rows) for title in ("Almuerzo","Cena")]
+        doc=analyze(request(url))
+        row,=doc['rows']
+        self.assertEqual('55',row['price'])
+        self.assertEqual(['0','25','12'],[o['extra'] for o in row['options']])
+        self.assertEqual(['variant','variant','extra'],[o['kind'] for o in row['options']])
+        self.assertEqual([0,1],[s['file'] for s in row['sources']])
+        self.assertTrue(doc['files'][1].endswith("Cena"))
+
+    @patch("app.services.catalog_import.call_openai_json_result")
+    @patch("app.services.catalog_import.render_source")
+    @patch("app.services.catalog_import.load_source")
+    def test_rendered_text_goes_to_model(self,loader,browser,model):
+        url="https://hotel.example/"
+        loader.return_value=("browser",base64.b64encode(url.encode()).decode(),221)
+        browser.return_value=[dict(title="Menú",text="Café a 55 pesos")]
+        model.return_value=SimpleNamespace(payload={"rows":[{"name":"Café","price":55}]},usage=SimpleNamespace(input_tokens=4,output_tokens=3))
+        row,=analyze(request(url))['rows']
+        self.assertTrue(row["warnings"])
+        self.assertIn("Café a 55 pesos",model.call_args.args[0])
+
+    @patch("app.services.catalog_urls.public_get")
+    def test_use_browser_only_when_needed(self,get):
+        headers=Message()
+        headers["Content-Type"]="text/html"
+        url="https://hotel.example/"
+        get.return_value=(url,b"<script>showMenu()</script><main></main>",headers)
+        self.assertEqual("browser",fetch(url,2000)[0])
+        get.return_value=(url,b"<h2>Menu de la casa</h2>",headers)
+        self.assertEqual("txt",fetch(url,2000)[0])

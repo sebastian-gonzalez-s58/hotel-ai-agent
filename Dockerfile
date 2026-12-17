@@ -8,6 +8,11 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/catalog-browsers
+RUN python -m playwright install --with-deps firefox \
+    && useradd --system --no-create-home --shell /usr/sbin/nologin catalogreader \
+    && chmod -R a+rX /opt/catalog-browsers
+
 COPY app ./app
 COPY hotel_guest_assistant_agent_openai.py .
 
