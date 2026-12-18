@@ -159,12 +159,73 @@ class Collections:
                 break
         return {tid:sample for tid,sample in samples.items() if tid in include}
 
+    def bind_options(self,specs):
+        # Only infer optional add-ons when a unique, source-local key relation
+        # and the meaning of the fields agree. Never promote a lookup to an item.
+        children=set()
+        for spec in specs:
+            if not isinstance(spec,dict) or not isinstance(spec.get("fields"),dict):
+                raise MappingError("Faltan los campos de una tabla.")
+            parent=self.table(spec)
+            options=spec.setdefault("options",[])
+            if not isinstance(options,list) or not all(isinstance(o,dict) for o in options):
+                raise MappingError("Revisa las opciones del artículo.")
+            refs=self.references(spec["table"])
+            for link in refs:
+                child=self.tables[link["table"]]
+                words=norm(child.path.split(".")[-1])+norm(link["from"])
+                if not re.search("extra|complement|addon|supplement|topping|adicional|zusatz|garniture",words):
+                    continue
+                if sum(r["from"]==link["from"] for r in refs)!=1:
+                    raise MappingError("Hay varias relaciones posibles para los complementos.")
+                mapped=[o for o in options if o.get("table")==link["table"]]
+                if len(mapped)>1:
+                    raise MappingError("Hay varias interpretaciones para los complementos.")
+                option=mapped[0] if mapped else {}
+                fields=option.setdefault("fields",{})
+                if not isinstance(fields,dict):
+                    raise MappingError("No se identificaron los campos del complemento.")
+                for attr,aliases in (("name",{"name","label","nombre","nom","title","titulo","bezeichnung"}),
+                                     ("price",{"amount","price","precio","prix","cost","costo","preis","delta","surcharge","recargo","extra"})):
+                    if fields.get(attr) in child.columns:
+                        continue
+                    column=spec["fields"].get(attr)
+                    matches=[c for c in child.columns if norm(c) in aliases]
+                    if column in child.columns:
+                        fields[attr]=column
+                    elif len(matches)==1:
+                        fields[attr]=matches[0]
+                    else:
+                        raise MappingError("Identifica nombre y recargo de la tabla "+link["table"])
+                option.update(link,kind="extra",mode="delta")
+                if not mapped:
+                    options.append(option)
+            for option in options:
+                table=self.table(option)
+                children.add(option["table"])
+                fields=option.get("fields")
+                if not isinstance(fields,dict):
+                    raise MappingError("Faltan las columnas de una opción.")
+                for col in sorted(table.columns):
+                    if norm(col) in {"active","isactive","activo","activa","enabled","isenabled","actif","aktiv"}:
+                        fields["active"]=col
+                        break
+            # A priced child array cannot silently disappear from the proposal.
+            for tid,t in self.tables.items():
+                if t.parent==spec["table"] and re.search(r"varian|variacion|variation|option|opcion",norm(t.path.split(".")[-1])):
+                    if any(norm(c) in {"price","precio","amount","prix","cost","delta","preis"} for c in t.columns) and not any(o.get("table")==tid for o in options):
+                        raise MappingError("Incluye las opciones anidadas de "+tid+" en la tabla "+spec["table"])
+        specs[:]=[s for s in specs if s["table"] not in children]
+        if children and not specs:
+            raise MappingError("Las tablas tienen referencias circulares.")
+
     def apply(self, response):
         specs = response.get("maps")
         if not isinstance(specs,list) or len(specs)>12:
             raise MappingError("No se pudo confirmar la estructura del catálogo.")
         if not specs and any(src not in self.text for t in self.tables.values() for src in t.parts):
             raise MappingError("Falta el mapa principal del JSON. Identifica la tabla de artículos aunque esté anidada.")
+        self.bind_options(specs)
         result, seen = {}, set()
         for spec in specs:
             table = self.table(spec)
@@ -195,8 +256,8 @@ class Collections:
             links = [self.link(table,opt) for opt in options]
             refs=self.references(spec["table"])
             missing={x["from"] for x in refs} - {o.get("from") for o in options}
-            if missing and not response.get("questions"):
-                raise MappingError("Hay referencias sin interpretar. Incluye su vínculo o pregunta por su significado.")
+            if missing:
+                raise MappingError("Hay referencias sin interpretar. Usa los enlaces verificados en links para las opciones.")
             if len({opt["table"] for opt in options}) != len(options):
                 raise MappingError("Verifica si hay opciones duplicadas.")
             lookup=spec.get("categoryLookup")
@@ -215,8 +276,6 @@ class Collections:
                             row["category"]=categories.get((src,str(cat_key)))
                             if not row["category"]:
                                 warnings.append("No se encontró la categoría vinculada.")
-                    if any(record.values.get(k) for k in missing):
-                        warnings.append("Confirma las referencias no asignadas antes de importar.")
                     if "price" in fields and row.get("price") in (None,""):
                         warnings.append("Falta el precio de este artículo.")
                     result.setdefault(src,[]).append(row)
@@ -387,7 +446,7 @@ def project(record,fields,links,src):
 
 
 TASK = """Convierte estas muestras de cualquier idioma a un mapa de columnas JSON. No extraigas los valores, no generes código.
-Cada tabla con ejemplos es independiente y puede ser la tabla principal incluso si su ID no es T1, tiene un solo registro o viene de un objeto anidado. parent vacío solo indica que no hay más atributos heredados.
+Cada tabla con ejemplos puede ser la tabla principal salvo si es destino de links de otra tabla (tabla auxiliar, enlazar en options y nunca en maps), incluso si su ID no es T1, tiene un solo registro o viene de un objeto anidado. parent vacío solo indica que no hay más atributos heredados.
 El ÚNICO campo necesario es name. Asigna todo lo que puedas reconocer por el significado de los campos y ejemplos, aunque no haya categoría, identificador, moneda, opciones o precio. No solicites atributos opcionales faltantes. Usa las columnas ../ del padre para la categoría cuando corresponda.
 En FAQ, cualquier tabla de pares pregunta/respuesta es una tabla principal, asigna name a la pregunta y description a la respuesta. En reservas identifica el título del servicio, los minutos y la tarifa incluso en centavos.
 Ejemplo de formato (las columnas reales pueden ser totalmente distintas):

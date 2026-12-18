@@ -10,6 +10,18 @@ from app.services.catalog_mapping import Collections, MappingError
 
 
 class SchemaTests(unittest.TestCase):
+    def test_referenced_addons_are_not_separate_products(self):
+        tables=Collections()
+        tables.add(0,[{"offers":[{"label":"Excursion","amount":90,"refs":[77]}],
+                       "supplements":[{"id":77,"label":"Camera","amount":10}]}])
+        spec={"maps":[{"table":"T2","fields":{"name":"label","price":"amount"}},
+                      {"table":"T3","fields":{"name":"label","price":"amount"}}]}
+        excursion,=tables.apply(spec)[0]
+        self.assertEqual("Camera",excursion["options"][0]["name"])
+        self.assertEqual("10",excursion["options"][0]["extra"])
+        self.assertEqual(1,len(spec["maps"]))
+        self.assertEqual(excursion,tables.apply(spec)[0][0])
+
     def test_reuse_and_reverse_conflicts_and_inactive(self):
         def upload(price, name):
             return dict(name=name,content=base64.b64encode(json.dumps([
