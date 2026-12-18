@@ -373,7 +373,7 @@
     "sources/app/services/catalog_browser.py.txt": "c5fa27925109bd4718502410cc6a3ff65536b0f461691d4e8280e90175f48cb7",
     "sources/app/services/catalog_files.py.txt": "4634df4419479e97914071f95a9c4ce8be51bc5d11861c495a09b15ba1f2d8f5",
     "sources/app/services/catalog_import.py.txt": "a1d046f930ab9540d7fb245c8cd75eef588ac19c292500f6ce5d696f1db5fce7",
-    "sources/app/services/catalog_mapping.py.txt": "988ef96849de49a8ae231e8b7e53f18f363860bf7853331caa27c13b931e3719",
+    "sources/app/services/catalog_mapping.py.txt": "274769545a761df843c4578eb6eba2497689efc27a1bff980b2dba6a4e23a237",
     "sources/app/services/catalog_orders.py.txt": "e79457585266cc20cf2f59ca129ae40f717e719761ae3cbabbfac011c76398e0",
     "sources/app/services/catalog_selection.py.txt": "bcdb5d70aad8097c2198294028b3b45f630a3a01a1ce0c78af60bda257ed97a4",
     "sources/app/services/catalog_urls.py.txt": "0a4ac02604b2121df5c7bfac1df727107604551fbc58b0b1066033b31cd6b33f",
