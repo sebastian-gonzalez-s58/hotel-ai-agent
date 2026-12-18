@@ -42,3 +42,18 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(['¿Moneda?'],data['questions'])
         self.assertTrue(data['rows'][0]['inferred'])
         self.assertEqual(10,data['usage']['output'])
+
+    @patch('app.services.catalog_import.call_openai_json_result')
+    def test_chat_turn_keeps_target_and_limits_policy(self, model):
+        model.return_value = SimpleNamespace(
+            payload={'rows': [{'code':'A1', 'duration':45}], 'reply':'Son 45 minutos.',
+                     'policy':{'options':'merge', 'publish':True,'pricesOnly':'true'}},
+            usage=SimpleNamespace(input_tokens=5,output_tokens=10))
+        data = analyze(ImportRequest(requestId=uuid4(), catalogType='BOOKABLE_SERVICE',
+                       text='45', context=[{'code':'A1','name':'Masaje'}],
+                       history=['Tú · Solo el masaje'],pending='¿Cuántos minutos dura A1?'))
+        self.assertIn('¿Cuántos minutos dura A1?', model.call_args.args[0])
+        self.assertIn('Solo el masaje', model.call_args.args[0])
+        self.assertEqual('45',data['rows'][0]['duration'])
+        self.assertEqual({'options':'merge'},data['policy'])
+        self.assertEqual('Son 45 minutos.',data['reply'])
