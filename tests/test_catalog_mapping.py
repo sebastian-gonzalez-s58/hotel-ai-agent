@@ -10,6 +10,32 @@ from app.services.catalog_mapping import Collections, MappingError
 
 
 class SchemaTests(unittest.TestCase):
+    def test_reuse_and_reverse_conflicts_and_inactive(self):
+        def upload(price, name):
+            return dict(name=name,content=base64.b64encode(json.dumps([
+                {"sku":"Y","label":"Drink","active":1,"delivery":0,"cost":price},
+                {"sku":"N","label":"Tea","active":0,"delivery":1,"cost":6}
+            ]).encode()).decode())
+        files=[upload(12,"day.json"),upload(8,"night.json")]
+        req=ImportRequest(requestId=uuid4(),catalogType="PRODUCT",files=files)
+        with patch("app.services.catalog_import.call_openai_json_result") as model:
+            model.return_value=SimpleNamespace(payload={"maps":[dict(table="T1",fields={
+                "code":"sku","name":"label","available":"delivery","price":"cost"})]},
+                usage=SimpleNamespace(input_tokens=15,output_tokens=12))
+            first=analyze(req)
+            fmt=first["formats"][0]
+            req.approvedMappings={fmt["key"]:fmt["plan"]}
+            req.files.reverse()
+            second=analyze(req)
+            self.assertTrue(second["formats"][0]["reused"])
+            self.assertEqual(1,model.call_count)
+            for result in (first,second):
+                drink,tea=result["rows"]
+                self.assertTrue(drink["available"])
+                self.assertFalse(tea["available"])
+                self.assertIsNone(drink["price"])
+                self.assertEqual({"8","12"},{p["price"] for p in drink["priceChoices"]})
+
     def test_upload_unfamiliar_columns_currency_and_sampling(self):
         rows=[{"ref":str(i),"intitule":"Facial "+str(i),"tarif":{"centimes":12550,"devise":"EUR"},
                "temps":45,"access_token":"example-private"} for i in range(250)]
