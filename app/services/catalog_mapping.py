@@ -175,6 +175,20 @@ class Collections:
                                               "duration","active","available","alcohol","offer"})
             if "name" not in fields:
                 raise MappingError("No se identificó el nombre.")
+            # Selling/delivery flags are not interchangeable with an item's lifecycle.
+            aliases = {"active","isactive","activo","activa","habilitado","enabled","isenabled",
+                       "available","isavailable","disponible","availability","verfugbar","disponiblealaventa",
+                       "instock","enstock","disponibilite","actif","aktiv","disponibilidad","status","estado"}
+            for attr in ("active","available"):
+                if attr in fields and norm(fields[attr].split(".")[-1]) not in aliases:
+                    del fields[attr]
+            for col in sorted(table.columns):
+                k=norm(col)
+                if k in {"active","isactive","activo","activa","enabled","isenabled","actif","aktiv"}:
+                    fields.setdefault("active",col)
+                elif k in {"available","isavailable","disponible","instock","verfugbar"}:
+                    fields.setdefault("available",col)
+            spec["fields"]=fields
             options = spec.get("options") or []
             if not isinstance(options,list) or len(options)>12:
                 raise MappingError("Revisa las opciones del catálogo.")
@@ -193,8 +207,6 @@ class Collections:
                     if matches < min(3,len(records)):
                         raise UnrelatedData("Los nombres detectados no coinciden con la página.")
                 for record in records:
-                    if inactive(get(record,fields.get("active"))):
-                        continue
                     row = project(record,fields,links,src)
                     warnings=row.setdefault("sourceWarnings",[])
                     if categories is not None:
@@ -313,7 +325,10 @@ def project(record,fields,links,src):
     if "currency" in row:
         symbol=str(row["currency"]).strip().upper()
         row["currency"]={"MX$":"MXN","US$":"USD","€":"EUR","£":"GBP","R$":"BRL","CA$":"CAD","AU$":"AUD"}.get(symbol,symbol)
-    status = row.pop("available",row.pop("active",None))
+    status = row.pop("available",None)
+    active = row.pop("active",None)
+    if status is None or inactive(active):
+        status = active
     if status is not None:
         row["status"]=status
     minor=minor_units(fields)
@@ -355,6 +370,8 @@ def project(record,fields,links,src):
         if len({group for kind,mode,group,_,_ in options if kind=="variant" and mode=="total"})>1:
             warnings.append("Verifica los precios de las distintas combinaciones.")
         base=min(totals)
+    if links:
+        row["optionsProvided"]=True
     row["sourceWarnings"]=warnings
     if base is not None:
         row["price"]=str(base)
@@ -378,6 +395,7 @@ Ejemplo de formato (las columnas reales pueden ser totalmente distintas):
 "options":[{"table":"T2","kind":"variant","mode":"total","fields":{"name":"label","group":"sizeGroup","price":"value"}},
 {"table":"T3","kind":"extra","mode":"delta","from":"refs","to":"id","fields":{"name":"label","price":"cost"}}]}],"questions":[]}
 Para una categoría en otra tabla puedes añadir "categoryLookup":{"table":"T4","from":"categoryId","to":"id","label":"title"} al mapa principal únicamente si el nombre de la categoría no está disponible en la propia fila ni en su padre.
+Usa active y available solo para estado y disponibilidad global, nunca entrega, visibilidad de imágenes o recomendaciones. Para opciones anidadas sin referencias usa la relación padre sin from ni to. No propongas un vínculo si no existe.
 Usa los IDs y nombres de columnas EXACTOS de la muestra. Un mapa por tabla de artículos principales, sin categorías, imágenes, anuncios, opciones ni recomendaciones como artículos.
 fields puede incluir SOLO name, code, category, description, price, currency, duration (minutos), active, available, alcohol, offer. Para FAQ name=pregunta, description=respuesta.
 Prefiere el nombre visible, identificador propio estable, descripción completa y precio normal del servicio en el establecimiento. No uses ofertas como precio base.

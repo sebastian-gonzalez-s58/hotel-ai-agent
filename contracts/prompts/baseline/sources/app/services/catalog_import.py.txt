@@ -2,6 +2,7 @@
 import json
 import os
 import base64
+import hashlib
 import time
 from urllib.parse import urlsplit
 from app.services.catalog_urls import load_source, render_source, MAX_BYTES
@@ -24,6 +25,7 @@ class ImportRequest(BaseModel):
     files: list[Upload] = Field(default_factory=list,max_length=10)
     urls: list[str] = Field(default_factory=list, max_length=5)
     text: str = Field(default='',max_length=12000)
+    approvedMappings: dict[str, dict] = Field(default_factory=dict, max_length=32)
     context: list[dict] = Field(default_factory=list,max_length=500)
 
 
@@ -55,6 +57,15 @@ def analyze(req, *, one_off=False):
         if not isinstance(result.payload,dict):
             raise ValueError("No se pudo interpretar la respuesta")
         return result.payload
+
+    formats=[]
+    def signature(kind,shape):
+        canonical=json.dumps([2,req.catalogType,kind,shape],sort_keys=True,ensure_ascii=False)
+        return hashlib.sha256(canonical.encode()).hexdigest()
+
+    def remember(key,kind,plan,reused):
+        if not any(f["key"]==key for f in formats):
+            formats.append(dict(key=key,kind=kind,plan=plan,reused=reused))
 
     raw=[]
     notes=[]
@@ -91,13 +102,14 @@ def analyze(req, *, one_off=False):
     # examples leave this process. No inferred mapping is reused across hotels.
     collections = Collections()
     json_sources = {}
+    documents = {}
     mapped = set()
     for idx,upload in enumerate(uploads):
         try:
             if idx in dynamic:
                 section=dynamic[idx]
                 if section.get("documents"):
-                    collections.add(idx,section["documents"],section["text"])
+                    documents[idx]=(section["documents"],section["text"])
                     json_sources[idx]=section["title"]
                 else:
                     notes.append({"file":idx,"text":section["text"]})
@@ -109,7 +121,7 @@ def analyze(req, *, one_off=False):
                 aliases={key for choices in FIELDS.values() for key in choices.split("|")}
                 if not flat or not all(isinstance(row,dict) and row and all(
                         norm(k) in aliases and not isinstance(v,(list,dict)) for k,v in row.items()) for row in flat):
-                    collections.add(idx,[document])
+                    documents[idx]=([document],None)
                     json_sources[idx]="JSON"
                     continue
             if upload.name.lower().endswith('.pdf'):
@@ -125,9 +137,15 @@ def analyze(req, *, one_off=False):
             for name,rows in data:
                 parsed=table(rows,idx,name)
                 if parsed is None:
-                    resp=model('Mapea los encabezados exactos a estos campos: '+','.join(FIELDS)+
-                               '. Responde {"mapping":{"encabezado":"campo"}}. Omite los desconocidos.',rows[:4])
-                    parsed=table(rows,idx,name,resp.get('mapping',{}))
+                    key=signature("sheet",rows[0][1])
+                    saved=req.approvedMappings.get(key)
+                    mapping=saved or next((f["plan"] for f in formats if f["key"]==key),None)
+                    if not mapping:
+                        resp=model('Mapea los encabezados exactos a estos campos: '+','.join(FIELDS)+
+                                   '. Responde {"mapping":{"encabezado":"campo"}}. Omite los desconocidos.',rows[:4])
+                        mapping={k:v for k,v in resp.get('mapping',{}).items() if k in rows[0][1] and v in FIELDS}
+                    parsed=table(rows,idx,name,mapping)
+                    remember(key,"sheet",mapping,bool(saved))
                 if not parsed:
                     raise ValueError("No identifiqué artículos en "+name)
                 raw.extend(parsed)
@@ -139,16 +157,39 @@ def analyze(req, *, one_off=False):
             raise ValueError(f"No pude leer {upload.name}. Revisa el formato del archivo.") from exc
 
     if json_sources:
+        # Stable collection IDs and prompt examples regardless of upload order.
+        def source_order(idx):
+            payload=json.dumps(documents[idx][0],sort_keys=True,ensure_ascii=False)
+            return (-len(payload),hashlib.sha256(payload.encode()).digest())
+        for idx in sorted(documents,key=source_order):
+            collections.add(idx,*documents[idx])
+        # Number tables by structure rather than data, filenames or first occurrence.
+        def identity(tid):
+            t=collections.tables[tid]
+            parent=identity(t.parent) if t.parent else ()
+            leaf=not any(other.parent==tid for other in collections.tables.values())
+            return (*parent,(t.path,leaf,tuple(sorted(t.columns))))
+        names={tid:"T"+str(i) for i,tid in enumerate(sorted(collections.tables,key=identity),1)}
+        collections.tables={names[k]:collections.tables[k] for k in names}
+        for table_info in collections.tables.values():
+            table_info.parent=names.get(table_info.parent,"")
         sample=collections.sample()
+        shape={k:{f:v[f] for f in ("path","parent","columns")} for k,v in sample.items()}
+        key=signature("json",shape)
         mapped_rows={}
         if sample:
+            saved=req.approvedMappings.get(key)
             correction=""
             for attempt in range(2):
-                proposal=model(TASK+correction, sample)
+                proposal=saved or model(TASK+correction, sample)
                 try:
                     mapped_rows=collections.apply(proposal)
+                    if mapped_rows and not proposal.get("questions") and all(mapped_rows.get(i) for i in json_sources):
+                        remember(key,"json",{"maps":proposal["maps"]},bool(saved))
                     break
                 except MappingError as exc:
+                    if saved:
+                        raise MappingError("El formato guardado ya no coincide. Analiza nuevamente sin reutilizarlo.") from exc
                     if attempt or calls>=2:
                         if all(idx in dynamic for idx in json_sources) and isinstance(exc,UnrelatedData):
                             break
@@ -250,10 +291,18 @@ def analyze(req, *, one_off=False):
         if status and row['available'] is None:
             row['warnings'].append('Estado desconocido: '+status[:40])
         old=result.get(code)
+        if r['source']['file'] in mapped and (opts or r.get('optionsProvided')):
+            row['optionsProvided']=True
         if old:
             old['sources'].extend(row['sources'])
+            if (old["price"],old["currency"]) != (row["price"],row["currency"]):
+                choices=old.setdefault("priceChoices",[
+                    {**old["sources"][0],"price":old["price"],"currency":old["currency"]}])
+                value={**row["sources"][0],"price":row["price"],"currency":row["currency"]}
+                if not any((c["price"],c["currency"])==(value["price"],value["currency"]) for c in choices):
+                    choices.append(value)
             for key in row:
-                if key not in ('warnings','sources','inferred') and row[key]!=old[key]:
+                if key not in ('warnings','sources','inferred','optionsProvided') and row[key]!=old.get(key):
                     old['warnings'].append('Conflicto en '+key+' (fila '+str(r['source']['row'])+'): '+str(row[key])[:220])
             old['warnings'].extend(row['warnings'])
         else:
@@ -266,7 +315,16 @@ def analyze(req, *, one_off=False):
         result[code]['sources'].append(r['source'])
     if len(result)>MAX_ROWS:
         raise ValueError("Máximo 500 artículos")
+    for item in result.values():
+        if item.get("priceChoices"):
+            item["priceChoices"].sort(key=lambda p:(p["currency"],p["price"] or ""))
+            item["price"]=None
+            item["currency"]=""
+            item["warnings"]=[w for w in item["warnings"] if not w.startswith(("Conflicto en price ","Conflicto en currency "))]
+            item["warnings"].append("Hay precios distintos para este código. Elige el importe correcto.")
     out=dict(rows=list(result.values()),questions=questions,usage=usage)
+    if formats:
+        out["formats"]=formats
     if dynamic:
         out["files"]=labels
     return out
