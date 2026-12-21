@@ -1,8 +1,8 @@
 {
   "version": 1,
-  "baseline_index_sha256": "7ca5b1ef34b5f5257239a773f483b093db7dd8f6089acac6f794f3fdcf6c1f4b",
-  "evidence": "docs/faq-target-promotion-review.md",
+  "baseline_index_sha256": "b9b6e6b5dea0756c7d86bbc91554f9a9a8a1b72bcd39a8836d308e122f0eb98d",
+  "evidence": "docs/guest-pilot-promotion-review.md",
   "human_approval": false,
   "reviewer": "Codex implementation review",
-  "reason": "Promote the verified Sandbox FAQ behavior to the current Telware and Cristalino agent trees."
+  "reason": "Promote the verified guest pilot features and preserve production order continuity."
 }

@@ -90,7 +90,7 @@ class GuestBookingSessionTest(unittest.TestCase):
 
     def test_exact_server_link_and_staff_approval_are_preserved(self):
         url = "https://hotel.example/guest-booking#token=opaque_1-2"
-        for locale, phrase in (("en-US", "staff for approval"), ("es-MX", "personal para su aprobación")):
+        for locale, phrase in (("en-US", "staff for approval"), ("es-MX", "equipo para su aprobación")):
             with self.subTest(locale=locale), scripted_runtime([], localize=True):
                 request = request_for(locale=locale)
                 request.previousToolResults = [ToolResult(toolCallId=uuid4(), toolName="OPEN_GUEST_BOOKING_SESSION",
@@ -161,7 +161,7 @@ class GuestBookingSessionTest(unittest.TestCase):
                     status=status, result={"offeringCode": code, "url": url})]
                 result = plan_v2_turn(request)
                 self.assertEqual([], result.toolCalls)
-                self.assertIn("no reservation has been submitted", result.messages[0].text)
+                self.assertIn("Your request hasn’t been sent", result.messages[0].text)
 
     def test_booking_state_preserves_independent_order_draft(self):
         request = request_for()

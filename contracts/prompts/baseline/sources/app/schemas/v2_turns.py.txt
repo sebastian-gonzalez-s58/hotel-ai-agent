@@ -30,6 +30,7 @@ class DomainToolName(str, Enum):
     CANCEL_GUEST_WEB_SESSION = "CANCEL_GUEST_WEB_SESSION"
     OPEN_GUEST_ORDER_SESSION = "OPEN_GUEST_ORDER_SESSION"
     OPEN_GUEST_BOOKING_SESSION = "OPEN_GUEST_BOOKING_SESSION"
+    UPDATE_MAINTENANCE_VISIT = "UPDATE_MAINTENANCE_VISIT"
     START_SERVICE = "START_SERVICE"
     SAVE_CONVERSATION_TASK_PROGRESS = "SAVE_CONVERSATION_TASK_PROGRESS"
     COMPLETE_CONVERSATION_TASK = "COMPLETE_CONVERSATION_TASK"
@@ -110,6 +111,7 @@ class ConversationTaskSnapshot(StrictModel):
 class OperationSnapshot(StrictModel):
     operationId: UUID
     referenceCode: str | None = Field(default=None, max_length=32)
+    legacyReferenceCode: str | None = Field(default=None, max_length=32, exclude=True)
     offeringCode: str = Field(min_length=1, max_length=100)
     lifecycle: Literal[
         "ACTIVE", "WAITING_FOR_GUEST", "WAITING_FOR_STAFF", "COMPLETED", "CANCELLED", "FAILED"

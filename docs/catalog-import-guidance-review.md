@@ -1,0 +1,9 @@
+# Staff catalog import guidance
+
+This is a Codex implementation review for Sandbox. Independent approval remains subject to repository review.
+
+The staff import endpoint now receives the guide for the selected catalog and can answer a question before any upload. It proposes changes only for review. The existing restriction on approval, publication and tool access stays in the prompt. The same review covers the prior scoped import dialogue and pending-answer handling already on the branch, which had not yet been included in the reference.
+
+The reviewed proposal in `target/catalog-guidance-review-2/report.json` changes four source documents and one test input. The import orchestration and dialogue separate questions from article proposals, preserve operator intent across turns, handle grouped replies and validate schedule windows and resource candidates. Staff directories are resolved locally. The file and mapping helpers recognize weekly schedules and preparation times. The tests cover all six catalog types, exceptions to shared schedules, invalid IDs and unrelated rows. There are no changes to guest prompt captures, anchors, manifest, network controls or test gates.
+
+All 37 importer, mapping and URL tests passed, including Firefox with simulated pages. Six model calls used synthetic data and the Sandbox model. Initial guidance, service extraction without fabricated schedules and a supplied FAQ answer passed. An initial schedule exception led to an unnecessary question about the days of service. We clarified that common days and unchanged times carry over to exceptions and added a regression. Both retests returned all seven days with a 09:00 to 18:00 schedule and a 09:00 to 16:00 exception, including a pending question without marked target rows. These checks cover proposals only and do not approve or publish catalog changes.

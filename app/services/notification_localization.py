@@ -13,22 +13,23 @@ from app.services.localized_content import _known_text, translate_batch
 REGISTRY = json.loads(Path(__file__).with_name("process_message_templates.json").read_text(encoding="utf-8"))
 
 
+LEGACY = json.loads(Path(__file__).with_name("legacy_notification_sources.json").read_text(encoding="utf-8"))
+
+
 def reviewed_notification(text, locale):
     language = locale.split("-")[0]
-    if language == "es" and text == "No, sigue sin resolver":
-        return "No, sigue pendiente"
-    for variants in REGISTRY["templates"].values():
+    for key, variants in REGISTRY["templates"].items():
         target = variants.get(locale, variants.get(language))
         if target is None:
             continue
-        for source in variants.values():
+        for source in (*variants.values(), *LEGACY.get(key, {}).values()):
             parts = list(Formatter().parse(source))
             names = [name for _, name, _, _ in parts if name is not None]
             def placeholder(name):
                 if name == "url":
                     return r"(https?://\S+)"
                 if name == "reference":
-                    return r"(REQ-[A-Z0-9-]+)"
+                    return r"(REQ-[A-Z0-9-]+|[1-9][0-9]{5,7})"
                 return r"(.+?)" if name else ""
 
             pattern = "".join(re.escape(literal) + placeholder(name) for literal, name, _, _ in parts)
