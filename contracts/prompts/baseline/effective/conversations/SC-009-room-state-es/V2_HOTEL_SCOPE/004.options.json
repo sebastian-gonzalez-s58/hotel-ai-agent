@@ -114,6 +114,16 @@
         ],
         "title": "Offeringcode"
       },
+      "promotionQuery": {
+        "enum": [
+          "NONE",
+          "TODAY",
+          "NOW",
+          "OTHER_DATE"
+        ],
+        "title": "Promotionquery",
+        "type": "string"
+      },
       "relevantText": {
         "maxLength": 20000,
         "title": "Relevanttext",
@@ -207,6 +217,7 @@
       "requestedLanguage",
       "languageConfidence",
       "languageChangeOnly",
+      "promotionQuery",
       "replyAction",
       "replyActionEvidence",
       "replyActionConfidence",
