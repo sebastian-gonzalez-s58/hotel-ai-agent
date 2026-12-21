@@ -1,0 +1,3 @@
+# Guest pilot release review
+
+This implementation review compares the merged release against the current Telware and Cristalino agent and the tested Sandbox release. The candidate includes maintenance location, urgency, visit timing and entry consent, numeric public folios, and the staff catalog import dialogue. The six existing room order scenario captures, order tests and planner continuity behavior from the destination remain in place. The only runtime source difference against Sandbox is the retained order continuity in the turn planner. The offline guard proposal found 51 changed documents versus the previous release and zero errors. No catalog data is bundled or published by this promotion.

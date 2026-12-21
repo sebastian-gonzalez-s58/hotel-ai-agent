@@ -14,6 +14,7 @@ from app.core.config import settings
 from app.core.errors import AgentModelError
 from app.agents.v2_scope_router import ScopeDecision, classify_hotel_scope
 from app.agents.maintenance_recurrence import plan_maintenance_recurrence
+from app.agents import maintenance_visit
 from app.agents.maintenance_questions import plan_question, validate_question_call
 from app.agents.reservation_actions import plan_reservation_action
 from app.agents.room_service_status import existing_order_message, resolve_order, status_message
@@ -69,6 +70,13 @@ def _plan_v2_turn(request: AgentTurnRequest) -> AgentTurnResponse:
     language_decision = None
     if language_enabled(request):
         request, language_decision = resolve_language(request, latest)
+    visit = maintenance_visit.receipt(request) or maintenance_visit.reply(request, latest)
+    if visit:
+        response = _deterministic_turn_response(request, started_at, **visit)
+        response.languageDecision = language_decision
+        if language_enabled(request) and not request.guest.preferredLanguage.lower().startswith(("es", "en")):
+            return localize_response(request, response, started_at)
+        return response
     selected = _capture_selection(request, latest) if latest is not None else None
     cancellation = plan_pending_cancellation(request, latest, _latest_capture_state(request))
     followup = _faq_reference_followup(request)
@@ -150,11 +158,14 @@ def _plan_v2_turn(request: AgentTurnRequest) -> AgentTurnResponse:
         reservation = plan_reservation_action(request, latest, scope)
         existing_message = existing_order_message(request, latest, scope, _latest_capture_state(request))
         question = plan_question(request, latest, scope)
+        visit = maintenance_visit.reply(request, latest, scope)
         cancellation = plan_pending_cancellation(request, latest, _latest_capture_state(request), scope)
         if cancellation is not None:
             response = _deterministic_turn_response(request, started_at, **cancellation)
         elif question is not None:
             response = _deterministic_turn_response(request, started_at, **question)
+        elif visit is not None:
+            response = _deterministic_turn_response(request, started_at, **visit)
         elif reservation is not None:
             response = _deterministic_turn_response(request, started_at, **reservation)
         elif maintenance is not None:
@@ -229,6 +240,8 @@ def _plan_v2_turn(request: AgentTurnRequest) -> AgentTurnResponse:
                                                     messages=messages, updated_summary=request.conversation.summary)
         else:
             response = preserve_spa_state(request, _plan_hotel_turn(request, started_at, scope))
+    if not visit or question or cancellation:
+        maintenance_visit.attach_start(request, response, scope, latest)
     response = _preserve_room_service_draft(original_request, response)
     response = _preserve_start_failure(original_request, response)
     # Language is runtime-owned metadata; a planner may not invent a preference change.
@@ -1862,6 +1875,8 @@ def _faq_started_response_plan(
         grounding = _latest_capture_state(request).get("faqGrounding") or {}
         key = "faq.handoff_live_status" if grounding.get("status") == NEEDS_LIVE_STATUS else "faq.handoff"
         text = template(key, locale)
+        if operation.get("referenceCode"):
+            text = template("request.update", locale, reference=operation["referenceCode"], message=text)
         purpose = "HANDOFF"
 
     payload = _normalize_response_envelope(request, {
@@ -3679,7 +3694,6 @@ def _ensure_service_start_acknowledgements(request: AgentTurnRequest, messages: 
     started = _acknowledgeable_service_starts(request)
     if not started:
         return
-    spanish = request.guest.preferredLanguage.lower().startswith("es")
     offering_names = {
         offering.offeringCode: offering.name for offering in request.availableOfferings
     }
@@ -3691,26 +3705,14 @@ def _ensure_service_start_acknowledgements(request: AgentTurnRequest, messages: 
         if offering_code == "FAQ":
             continue
         offering_name = offering_names.get(offering_code, offering_code.replace("_", " ").title())
-        text = (
-            f"La solicitud de {offering_name.lower()} ha sido iniciada con el folio {reference}. "
-            "Recibirás actualizaciones por este medio; por favor, mantente atento."
-            if spanish
-            else f"The {offering_name.lower()} request has been started with reference {reference}. "
-            "We will send updates through this channel; please keep an eye on your messages."
-        )
-        if offering_code == "FRONT_DESK":
-            text = (
-                f"Hemos avisado a recepción. Tu solicitud quedó registrada con el folio {reference}. "
-                "El equipo se pondrá en contacto contigo directamente para ayudarte."
-                if spanish else
-                f"We have notified the front desk. Your request reference is {reference}. "
-                "The team will contact you directly to help."
-            )
-        if language_enabled(request):
-            text = (template("frontdesk.started", request.guest.preferredLanguage, reference=reference)
-                    if offering_code == "FRONT_DESK" else
-                    template("service.started", request.guest.preferredLanguage,
-                             service=offering_name.lower(), reference=reference))
+        if request.guest.preferredLanguage.lower().startswith("en"):
+            offering_name = {"ROOM_SERVICE": "room service", "SPA": "spa reservation",
+                             "MAINTENANCE": "maintenance", "AIRPORT_TRANSFER": "airport transfer"}.get(
+                                 offering_code, offering_name)
+        text = (template("frontdesk.started", request.guest.preferredLanguage, reference=reference)
+                if offering_code == "FRONT_DESK" else
+                template("service.started", request.guest.preferredLanguage,
+                         service=offering_name.lower(), reference=reference))
         linked_operations = [operation_id] if operation_id else []
         acknowledgements.append({
             "messageDraftId": str(uuid4()),

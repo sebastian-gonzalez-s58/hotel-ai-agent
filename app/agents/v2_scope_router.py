@@ -41,6 +41,15 @@ class ScopeDecision(BaseModel):
     existingOrderAction: Literal["NONE", "CHANGE", "CANCEL"] = "NONE"
     existingOrderEvidence: str | None = None
     existingOrderConfidence: float = Field(default=0, ge=0, le=1)
+    visitReply: bool = False
+    visitLocation: Literal["ROOM", "COMMON", "UNKNOWN"] = "UNKNOWN"
+    visitArea: str | None = None
+    visitPriority: Literal["NORMAL", "HIGH", "URGENT"] = "NORMAL"
+    visitTiming: Literal["UNKNOWN", "NOW", "LATER", "AT", "AFTER", "MORNING", "AFTERNOON", "EVENING", "FLEXIBLE", "DENIED", "AMBIGUOUS"] = "UNKNOWN"
+    visitDate: str | None = None
+    visitTime: str | None = None
+    visitAbsence: Literal["UNKNOWN", "ALLOWED", "PRESENT_ONLY"] = "UNKNOWN"
+    visitEvidence: str | None = None
     maintenanceFollowUp: Literal["NONE", "RECURRENCE"] = "NONE"
     maintenanceFollowUpEvidence: str | None = None
     maintenanceFollowUpConfidence: float = Field(default=0, ge=0, le=1)
@@ -203,7 +212,12 @@ For pure hotel messages relevantText is the entire currentMessage verbatim. Neve
 invent fields or draw relevantText from history. For OUT_OF_SCOPE/UNCLEAR use an empty string.
 Never provide an answer to the unrelated topic in any output field. Return only the schema JSON.
 Context:\n""" + json.dumps(context, ensure_ascii=False)
+    from app.agents.maintenance_visit import enabled, scope_prompt
+    if enabled(request):
+        prompt += scope_prompt(request, message)
     schema = ScopeDecision.model_json_schema()
+    if not enabled(request):
+        schema["properties"] = {k: v for k, v in schema["properties"].items() if not k.startswith("visit")}
     schema["required"] = list(schema["properties"])
     for property_schema in schema["properties"].values():
         property_schema.pop("default", None)
