@@ -1,8 +1,8 @@
 {
   "version": 1,
-  "baseline_index_sha256": "3de17f98be63f61b91a975b6b9ac8c435980199cfc7fa65c0030ea34ecbe9ce4",
-  "evidence": "docs/faq-current-review.md",
+  "baseline_index_sha256": "379e2fe49bbececf32c5a5cfa71b5cbaf05ead30f86e0846bda58bbe16060b44",
+  "evidence": "docs/catalog-import-guidance-review.md",
   "human_approval": false,
   "reviewer": "Codex implementation review",
-  "reason": "Confirm live operational status with staff, apply the guest locale to FAQ text, and preserve independent verification of catalog answers."
+  "reason": "Guide staff by catalog type and validate scoped proposal edits and shared booking windows before review."
 }
