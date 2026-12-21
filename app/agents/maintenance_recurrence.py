@@ -1,4 +1,5 @@
 """Resolve historical maintenance replies before they can become new issue descriptions."""
+from app.agents import folios
 from app.core.latency import timed
 from copy import deepcopy
 import json
@@ -46,8 +47,7 @@ def plan_maintenance_recurrence(request, state, latest, scope=None):
     awaiting_reference = pending.get('phase') == 'AWAITING_REFERENCE' or (not pending and reference_prompt)
 
     def referenced_operations():
-        return [o for o in operations.values() if o.referenceCode and re.search(
-            r'(?<![\w-])' + re.escape(o.referenceCode) + r'(?![\w-])', text, re.IGNORECASE)]
+        return [o for o in operations.values() if folios.matches(o, text)]
 
     def response(es, en, operation=None, summary=None, interaction=None):
         message = {'purpose': 'ANSWER', 'text': es if spanish else en,
@@ -87,27 +87,27 @@ def plan_maintenance_recurrence(request, state, latest, scope=None):
         if not source:
             return response('No pude identificar el reporte de ese botón. Indícame el folio o el problema que necesita atención.',
                             'I could not identify the report for that button. Please share the reference or the issue needing attention.')
-        ref = source.get('referenceCode') or source['operationId']
+        ref = source.get('referenceCode')
         if resolution[2] == 'RESOLVED':
             if source['detailedStatus'] == 'RESOLUTION_CONFIRMED':
-                return response(f'La confirmación de solución del folio {ref} ya estaba registrada.',
-                                f'Resolution of request {ref} was already confirmed.', source)
-            return response(f'Ese botón corresponde a una revisión anterior del folio {ref}. No registré una nueva confirmación. Si el problema continúa, indícamelo.',
-                            f'That button belongs to an earlier review of request {ref}. I did not record a new confirmation. Please tell me if the issue continues.', source)
+                return response(folios.header(ref, True) + 'Ya habíamos registrado que el problema quedó resuelto.',
+                                folios.header(ref, False) + 'You already confirmed that the problem was fixed.', source)
+            return response(folios.header(ref, True) + 'Ese botón corresponde a una revisión anterior. No registré una nueva confirmación. Si el problema continúa, indícamelo.',
+                            folios.header(ref, False) + 'That button belongs to an earlier review. I did not record a new confirmation. Please tell me if the issue continues.', source)
     elif recurrence:
         if (not source or pending.get('sourceOperationId') != recurrence[1]
                 or pending.get('token') != recurrence[2]) and not context.get('recurrence'):
             return response('Esa confirmación ya no corresponde a una solicitud pendiente. Indícame si el problema volvió a presentarse.',
                             'That confirmation no longer belongs to a pending request. Please tell me if the issue has returned.')
     elif not reply and awaiting_reference and reference_prompt and (
-            text in YES | NO or referenced_operations() or re.search(r'\b(?:req|test)-[\w-]+', text)):
+            text in YES | NO or referenced_operations() or folios.REFERENCE.search(text) or re.search(r'\b(?:req|test)-[\w-]+', text)):
         if text in NO:
             return response('De acuerdo. No abriré otro folio de mantenimiento.',
                             'Understood. I will not open another maintenance request.', summary=summary(None))
         candidates = referenced_operations()
         allowed = pending.get('candidateOperationIds', list(operations))
         if (len(candidates) != 1 or str(candidates[0].operationId) not in allowed
-                or text != (candidates[0].referenceCode or '').lower()):
+                or text not in folios.codes(candidates[0])):
             return response(*(REFERENCE_QUESTION if text in YES else UNKNOWN_REFERENCE),
                             summary=summary({'phase': 'AWAITING_REFERENCE', 'candidateOperationIds': allowed}))
         source = candidates[0].model_dump(mode='json')
@@ -118,7 +118,7 @@ def plan_maintenance_recurrence(request, state, latest, scope=None):
         if any(o.pendingConversationTasks for o in operations.values()):
             return None
         refs = referenced_operations()
-        candidates = refs if refs else list(operations.values())
+        candidates = refs if refs or folios.REFERENCE.search(text) else list(operations.values())
         if len(candidates) != 1:
             return response(*REFERENCE_QUESTION, summary=summary({
                 'phase': 'AWAITING_REFERENCE', 'candidateOperationIds': list(operations)}))
@@ -131,14 +131,14 @@ def plan_maintenance_recurrence(request, state, latest, scope=None):
 
     if not source:
         return response('Indícame qué problema volvió a presentarse.', 'Please tell me which issue has returned.')
-    ref = source.get('referenceCode') or source['operationId']
+    ref = source.get('referenceCode')
     if context.get('recurrence'):
         existing = context['recurrence']
-        existing_ref = existing.get('referenceCode') or existing['operationId']
+        existing_ref = existing.get('referenceCode')
         active = existing['lifecycle'] in {'ACTIVE', 'WAITING_FOR_GUEST', 'WAITING_FOR_STAFF'}
-        return response(f'La reincidencia del folio {ref} ya tiene el folio {existing_ref}. '
+        return response(folios.header(existing_ref, True) + 'Ya tenemos un reporte de seguimiento. '
                         + ('Sigue abierto para seguimiento.' if active else 'Ese seguimiento ya cerró. Si volvió a fallar, indícame ese último folio.'),
-                        f'The recurrence of request {ref} already has reference {existing_ref}. '
+                        folios.header(existing_ref, False) + 'We already have a follow-up report. '
                         + ('It remains open for follow-up.' if active else 'That follow-up is closed. If the issue returned again, please refer to that latest request.'),
                         existing, summary(None))
     failures = state.get('serviceStartFailures', {})
@@ -147,8 +147,8 @@ def plan_maintenance_recurrence(request, state, latest, scope=None):
         return response('El inicio anterior de mantenimiento quedó sin confirmar. Es necesario revisar su resultado antes de intentar abrir otro folio.',
                         'The previous maintenance start is unconfirmed. Its result must be checked before attempting another request.', source)
     if source['lifecycle'] != 'COMPLETED':
-        return response(f'El folio {ref} sigue en seguimiento. No abrí otro folio.',
-                        f'Request {ref} is still being followed up. I did not open another request.', source, summary(None))
+        return response(folios.header(ref, True) + 'Seguimos atendiendo tu reporte. No abrí otro folio.',
+                        folios.header(ref, False) + 'We are still working on your report. I did not open another request.', source, summary(None))
     cancelled = bool(recurrence and recurrence[3] == 'CANCEL' or not reply and pending and text in NO)
     if cancelled:
         return response('De acuerdo. No abriré otro folio de mantenimiento.',
@@ -180,8 +180,8 @@ def plan_maintenance_recurrence(request, state, latest, scope=None):
     explanation_en = ('was closed after your confirmation' if source['detailedStatus'] == 'RESOLUTION_CONFIRMED'
                       else 'was closed without your confirmation of resolution' if source['detailedStatus'] == 'CLOSED_NO_GUEST_CONFIRMATION'
                       else 'is already closed')
-    es = f'El folio {ref} {explanation}. Problema reportado: {issue}. ¿Quieres abrir un nuevo folio por este mismo problema? Conservaré los datos y la referencia al anterior.'
-    en = f'Request {ref} {explanation_en}. Reported issue: {issue}. Would you like to open a new request for this same issue? I will retain its details and link the previous reference.'
+    es = folios.header(ref, True) + f'*Seguimiento de mantenimiento*\n\nTu reporte {explanation}.\n\n_{issue}_\n\n¿Quieres abrir otro reporte por el mismo problema? Conservaremos los detalles.'
+    en = folios.header(ref, False) + f'*Maintenance follow-up*\n\nYour report {explanation_en}.\n\n_{issue}_\n\nWould you like to open another report for the same issue? We’ll keep the details.'
     interaction = {'type': 'BUTTONS', 'title': 'Seguimiento' if spanish else 'Follow-up',
                    'body': (es if spanish else en)[:1024], 'options': [
                        {'id': prefix + ':CONFIRM', 'label': 'Sí, abrir folio' if spanish else 'Open new request'},

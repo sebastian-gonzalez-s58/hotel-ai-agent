@@ -31,8 +31,8 @@ class NotificationLocalizationTest(unittest.TestCase):
         body = REGISTRY["templates"]["maintenance.confirm"]["es"].format(reference=reference)
         response = localize_notification(self.request([body, "S\u00ed, qued\u00f3 resuelto", "No, sigue sin resolver"]))
         self.assertIn(reference, response.texts[0])
-        self.assertIn("Please confirm", response.texts[0])
-        self.assertEqual(["Yes, resolved", "Not resolved"], response.texts[1:])
+        self.assertIn("Is everything working properly?", response.texts[0])
+        self.assertEqual(["Yes, all good", "Still not fixed"], response.texts[1:])
         translate.assert_not_called()
 
     @patch("app.services.notification_localization.translate_batch")
@@ -86,7 +86,7 @@ class NotificationLocalizationTest(unittest.TestCase):
         request = self.request(["No, sigue sin resolver"], "es-MX")
         request.texts[0].maxLength = 20
         result = localize_notification(request)
-        self.assertEqual(["No, sigue pendiente"], result.texts)
+        self.assertEqual(["Sigue el problema"], result.texts)
         translate.assert_not_called()
 
     @patch("app.services.notification_localization.translate_batch")

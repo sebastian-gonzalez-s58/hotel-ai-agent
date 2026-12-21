@@ -102,9 +102,9 @@ class ServiceStartAcknowledgementsTest(unittest.TestCase):
                         self.assertIsNone(message.interaction)
                         self.assertEqual(language, message.language)
                         self.assertIn(result["result"]["referenceCode"], message.text)
-                        expected = ("contacto contigo directamente" if language == "es-MX" else "contact you directly"
+                        expected = ("contacto contigo para ayudarte" if language == "es-MX" else "contact you to help"
                                     ) if code == "FRONT_DESK" else (
-                                        "Recibir" if language == "es-MX" else "We will send updates")
+                                        "Te avisaremos" if language == "es-MX" else "We’ll keep you updated")
                         self.assertIn(expected, message.text)
 
     def test_future_offering_does_not_require_catalog_presence(self):
@@ -360,13 +360,13 @@ class ServiceStartAcknowledgementsTest(unittest.TestCase):
                 response = plan_v2_turn(request_for([search, result]))
                 self.assert_zero_model_usage(response)
                 self.assertEqual("ANSWER" if matched else "HANDOFF", response.messages[0].purpose)
-                self.assertNotIn(result["result"]["referenceCode"], response.messages[0].text)
+                self.assertEqual(not matched, result["result"]["referenceCode"] in response.messages[0].text)
                 self.assertEqual([UUID(result["result"]["operationId"])], response.messages[0].operationIds)
                 # A non-FAQ start must not swallow the process-driven FAQ response either.
                 response = plan_v2_turn(request_for([search, result, start_result()]))
                 self.assert_zero_model_usage(response)
                 self.assertEqual("ANSWER" if matched else "HANDOFF", response.messages[0].purpose)
-                self.assertNotIn(result["result"]["referenceCode"], response.messages[0].text)
+                self.assertEqual(not matched, result["result"]["referenceCode"] in response.messages[0].text)
 
     def test_faq_start_without_search_context_is_not_a_generic_folio_ack(self):
         self.model_failure_response()
