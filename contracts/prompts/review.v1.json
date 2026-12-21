@@ -1,8 +1,8 @@
 {
   "version": 1,
-  "baseline_index_sha256": "379e2fe49bbececf32c5a5cfa71b5cbaf05ead30f86e0846bda58bbe16060b44",
-  "evidence": "docs/catalog-import-guidance-review.md",
+  "baseline_index_sha256": "6f4d75fc3d4caecafaf88f5ccca02bf3e7201b80b8c9f6803688fc96ad50f144",
+  "evidence": "docs/guest-promotions-review.md",
   "human_approval": false,
   "reviewer": "Codex implementation review",
-  "reason": "Guide staff by catalog type and validate scoped proposal edits and shared booking windows before review."
+  "reason": "Route guest questions about promotions to the authenticated hotel service, retaining FAQ and purchase workflows for other requests."
 }
