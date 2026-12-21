@@ -233,7 +233,8 @@ class Collections:
                 raise MappingError("Hay más de una interpretación para la misma tabla.")
             seen.add(spec["table"])
             fields = self.fields(table,spec,{"name","code","category","description","price","currency",
-                                              "duration","active","available","alcohol","offer"})
+                                              "duration","active","available","alcohol","offer",
+                                              "schedule","bufferBeforeMinutes","bufferAfterMinutes"})
             if "name" not in fields:
                 raise MappingError("No se identificó el nombre.")
             # Selling/delivery flags are not interchangeable with an item's lifecycle.
@@ -456,7 +457,7 @@ Ejemplo de formato (las columnas reales pueden ser totalmente distintas):
 Para una categoría en otra tabla puedes añadir "categoryLookup":{"table":"T4","from":"categoryId","to":"id","label":"title"} al mapa principal únicamente si el nombre de la categoría no está disponible en la propia fila ni en su padre.
 Usa active y available solo para estado y disponibilidad global, nunca entrega, visibilidad de imágenes o recomendaciones. Para opciones anidadas sin referencias usa la relación padre sin from ni to. No propongas un vínculo si no existe.
 Usa los IDs y nombres de columnas EXACTOS de la muestra. Un mapa por tabla de artículos principales, sin categorías, imágenes, anuncios, opciones ni recomendaciones como artículos.
-fields puede incluir SOLO name, code, category, description, price, currency, duration (minutos), active, available, alcohol, offer. Para FAQ name=pregunta, description=respuesta.
+fields puede incluir SOLO name, code, category, description, price, currency, duration (minutos), active, available, alcohol, offer, schedule (texto de horarios semanales), bufferBeforeMinutes, bufferAfterMinutes. Para FAQ name=pregunta, description=respuesta.
 Prefiere el nombre visible, identificador propio estable, descripción completa y precio normal del servicio en el establecimiento. No uses ofertas como precio base.
 En fields usa ../campo para el padre inmediato o la clave plana exacta para un atributo anidado. No hagas cálculos. Mapea la columna de precio original independiente de su escala.
 links contiene uniones por IDs ya verificadas en todas las secciones. Si apuntan a complementos, usa literalmente table/from/to de cada link al definir la opción. No conviertas etiquetas, imágenes ni categorías en extras.
