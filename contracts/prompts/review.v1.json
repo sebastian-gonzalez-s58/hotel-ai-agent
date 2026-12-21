@@ -1,8 +1,8 @@
 {
   "version": 1,
-  "baseline_index_sha256": "6f4d75fc3d4caecafaf88f5ccca02bf3e7201b80b8c9f6803688fc96ad50f144",
-  "evidence": "docs/guest-promotions-review.md",
+  "baseline_index_sha256": "99609be24d83fa4e11c608821ade9486064c6919e57da51c279a24d4114465e8",
+  "evidence": "docs/catalog-promotions-review.md",
   "human_approval": false,
   "reviewer": "Codex implementation review",
-  "reason": "Route guest questions about promotions to the authenticated hotel service, retaining FAQ and purchase workflows for other requests."
+  "reason": "Extract promotion proposals separately from catalog prices and preserve staff review of conditions."
 }
