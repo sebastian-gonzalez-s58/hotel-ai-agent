@@ -2,6 +2,7 @@
 import json
 import os
 import base64
+from copy import deepcopy
 import hashlib
 import time
 from urllib.parse import urlsplit
@@ -11,6 +12,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 from app.services.catalog_files import MAX_ROWS, FIELDS, norm, number, unpack, table
 from app.services.catalog_mapping import Collections, MappingError, TASK, UnrelatedData
+from app.services.catalog_promotions import OFFER_TASK, PRICED, approved_schema, merge_offers, propose
 from app.services.catalog_dialogue import (
     BOOKING_FIELDS, BOOKING_TASK, DIALOGUE_TASK, booking_values, code_of, dialogue, expand_groups,
 )
@@ -126,7 +128,9 @@ def analyze(req, *, one_off=False):
                 flat=document if isinstance(document,list) else [document]
                 aliases={key for choices in FIELDS.values() for key in choices.split("|")}
                 if not flat or not all(isinstance(row,dict) and row and all(
-                        norm(k) in aliases and not isinstance(v,(list,dict)) for k,v in row.items()) for row in flat):
+                        norm(k) in aliases and (not isinstance(v,(list,dict)) or
+                            norm(k) in FIELDS['offer'].split('|') and isinstance(v,dict))
+                        for k,v in row.items()) for row in flat):
                     documents[idx]=([document],None)
                     json_sources[idx]="JSON"
                     continue
@@ -185,9 +189,11 @@ def analyze(req, *, one_off=False):
         mapped_rows={}
         if sample:
             saved=req.approvedMappings.get(key)
+            if not saved and req.approvedMappings:
+                saved=approved_schema(shape,req.approvedMappings,signature)
             correction=""
             for attempt in range(2):
-                proposal=saved or model(TASK+correction, sample)
+                proposal=deepcopy(saved) if saved else model(TASK+correction, sample)
                 try:
                     mapped_rows=collections.apply(proposal)
                     if mapped_rows and not proposal.get("questions") and all(mapped_rows.get(i) for i in json_sources):
@@ -219,6 +225,7 @@ def analyze(req, *, one_off=False):
     policy = {}
     reply = ""
     booking = req.catalogType == 'BOOKABLE_SERVICE'
+    priced = req.catalogType in PRICED
     def assign_codes():
         for i, row in enumerate(raw, 1):
             if not code_of(row) and not row.get('option'):
@@ -251,7 +258,8 @@ def analyze(req, *, one_off=False):
             'options "keep" si quiere conservar todos los extras actuales, "merge" si pide actualizar los extras '
             'conservando los ausentes, "replace" si pide explícitamente retirar los ausentes, "review" si pide actualizar '
             'extras sin especificar bajas. Para estas instrucciones globales no repitas las filas. '
-            'Máximo 100 filas generadas por respuesta. ' + DIALOGUE_TASK + (BOOKING_TASK if booking else ''),
+            'Máximo 100 filas generadas por respuesta. ' + DIALOGUE_TASK + (BOOKING_TASK if booking else '') +
+            (OFFER_TASK if priced else ''),
             dialogue(req, notes, context))
         if isinstance(result.get('reply'), str):
             reply = result['reply'].strip()[:1600]
@@ -321,6 +329,7 @@ def analyze(req, *, one_off=False):
     if len(raw)>MAX_ROWS:
         raise ValueError("Máximo 500 filas")
     result={}
+    offers={}
     extras=[]
     for r in raw:
         code=code_of(r)
@@ -354,8 +363,8 @@ def analyze(req, *, one_off=False):
             row['warnings'].extend(r.get("sourceWarnings",[]))
         if r['source']['file']>=len(req.files) and row['inferred']:
             row['warnings'].append('Confirma los datos interpretados de la página o documento enlazado.')
-        if r.get('offer') is not None:
-            row['warnings'].append('Oferta sin aplicar: '+str(r['offer'])[:45])
+        if priced:
+            offers.setdefault(code,[]).append(propose(r, index.get(code, {}).get('offer')))
         if r.get('price') is not None and row['price'] is None:
             row['warnings'].append('Confirma el precio: '+str(r['price'])[:45])
         if variants!='0' and not count:
@@ -388,6 +397,10 @@ def analyze(req, *, one_off=False):
     if len(result)>MAX_ROWS:
         raise ValueError("Máximo 500 artículos")
     for item in result.values():
+        if item['code'] in offers:
+            offer = merge_offers(offers[item['code']])
+            if offer:
+                item['offer'] = offer
         if item.get("priceChoices"):
             item["priceChoices"].sort(key=lambda p:(p["currency"],p["price"] or ""))
             item["price"]=None

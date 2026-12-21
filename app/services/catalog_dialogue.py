@@ -54,7 +54,7 @@ def dialogue(req, notes, context):
     ) if k in req.guide}
     fields = ('code', 'name', 'category', 'variants', 'price', 'currency', 'duration',
               'alcohol', 'available', 'fresh', 'needs', 'missing', 'target', 'choices', 'options',
-              'actual')
+              'actual', 'offer')
     if req.catalogType == 'FAQ':
         fields += ('description',)
     if req.catalogType == 'BOOKABLE_SERVICE':
@@ -71,6 +71,8 @@ def dialogue(req, notes, context):
         columns = ['code', 'name', 'price', 'fresh', 'target', 'needs']
         if any(row.get('schedule') for row in context):
             columns.append('schedule')
+        if any(row.get('offer') for row in context):
+            columns.append('offer')
         data['columnas'] = columns
         data['filas'] = [[str(row.get(k) or '')[:55] if k == 'name' else row.get(k)
                           for k in columns] for row in context]
@@ -173,7 +175,7 @@ def expand_groups(result, context, questions):
     index = {code_of(row): row for row in context if code_of(row)}
     patches = defaultdict(dict)
     fields = {'price', 'currency', 'duration', 'alcohol', 'available', 'status',
-              'category', 'description', *BOOKING_FIELDS}
+              'category', 'description', 'offer', *BOOKING_FIELDS}
     groups = [group for key in ('groups', 'bookingGroups') if isinstance(result.get(key), list)
               for group in result[key]]
     if len(groups) > 100:
@@ -199,7 +201,7 @@ def expand_groups(result, context, questions):
             for key in fields.intersection(group):
                 if key in BOOKING_FIELDS and target.get('fresh') is False:
                     continue
-                need = {'status':'available', 'currency':'price'}.get(key, key)
+                need = {'status':'available', 'currency':'price','offer':'promotionSchedule'}.get(key, key)
                 if codes == 'missing' and need not in (target.get('needs') or []):
                     continue
                 if group[key] is not None:
