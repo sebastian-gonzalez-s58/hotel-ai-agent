@@ -1,84 +1,114 @@
 {
-  "version": "1",
+  "version": "2",
   "templates": {
     "maintenance.followup": {
-      "es": "Actualización de la solicitud con folio {reference}: El equipo de mantenimiento dará seguimiento a tu solicitud.",
-      "en": "Update on request {reference}: The maintenance team will follow up on your request."
+      "es": "Folio: {reference}\n\n*Estamos atendiendo tu reporte*\n\nEl equipo de mantenimiento dará seguimiento al problema.",
+      "en": "Reference: {reference}\n\n*We’re working on your report*\n\nOur maintenance team will follow up on the issue."
     },
     "maintenance.confirm": {
-      "es": "Actualización de la solicitud con folio {reference}: El equipo de mantenimiento marcó el problema como resuelto. Por favor, confirma si todo quedó solucionado.",
-      "en": "Update on request {reference}: The maintenance team marked the issue as resolved. Please confirm whether everything is working correctly."
+      "es": "Folio: {reference}\n\n*Mantenimiento finalizado*\n\nNuestro equipo terminó la reparación.\n\n¿Todo funciona correctamente?",
+      "en": "Reference: {reference}\n\n*Maintenance completed*\n\nOur team has finished the repair.\n\nIs everything working properly?"
     },
-    "maintenance.title": {"es": "Confirmación de mantenimiento", "en": "Maintenance check"},
-    "maintenance.resolved": {"es": "Sí, quedó resuelto", "en": "Yes, resolved"},
-    "maintenance.unresolved": {"es": "No, sigue sin resolver", "en": "Not resolved"},
+    "maintenance.title": {
+      "es": "Confirmación de mantenimiento",
+      "en": "Maintenance check"
+    },
+    "maintenance.resolved": {
+      "es": "Sí, todo bien",
+      "en": "Yes, all good"
+    },
+    "maintenance.unresolved": {
+      "es": "Sigue el problema",
+      "en": "Still not fixed"
+    },
     "order.accepted": {
-      "es": "Actualización de la solicitud con folio {reference}: El personal confirmó tu pedido de room service y comenzará a prepararlo.",
-      "en": "Update on request {reference}: Our team confirmed your room service order and will start preparing it."
+      "es": "Folio: {reference}\n\n*Tu pedido está en preparación*\n\nCocina confirmó tu pedido. Lo llevaremos al lugar que elegiste en cuanto esté listo.",
+      "en": "Reference: {reference}\n\n*Your order is being prepared*\n\nThe kitchen confirmed your order. We’ll bring it to your chosen location when it’s ready."
     },
     "order.delivered": {
-      "es": "Actualización de la solicitud con folio {reference}: El personal confirmó la entrega de tu pedido de room service. Esperamos que lo disfrutes.",
-      "en": "Update on request {reference}: Our team confirmed delivery of your room service order. Enjoy your meal."
+      "es": "Folio: {reference}\n\n*Pedido entregado*\n\nEsperamos que disfrutes tu comida. ¡Buen provecho!",
+      "en": "Reference: {reference}\n\n*Order delivered*\n\nEnjoy your meal!"
     },
     "order.change": {
-      "es": "Actualización de la solicitud con folio {reference}: Cocina solicitó un cambio en tu pedido. Consulta nuevamente el menú digital: {url}",
-      "en": "Update on request {reference}: The kitchen requested a change to your order. You can view the menu again here: {url}"
+      "es": "Folio: {reference}\n\n*Necesitamos ajustar tu pedido*\n\nConsulta el menú para elegir otra opción.\n\n{url}",
+      "en": "Reference: {reference}\n\n*We need to adjust your order*\n\nPlease check the menu to choose another option.\n\n{url}"
     },
     "order.recollect": {
-      "es": "Actualización de la solicitud con folio {reference}: Por favor indica nuevamente tu pedido completo con los cambios. Incluye todos los productos, cantidades y modificaciones.",
-      "en": "Update on request {reference}: Please send your complete updated order, including all items, quantities and modifications."
+      "es": "Folio: {reference}\n\n*Actualiza tu pedido*\n\nIndica los artículos, las cantidades y los cambios que deseas.",
+      "en": "Reference: {reference}\n\n*Update your order*\n\nTell us the items, quantities and changes you’d like."
     },
     "order.updated": {
-      "es": "Actualización de la solicitud con folio {reference}: Registramos los cambios de tu pedido y cocina los revisará nuevamente.",
-      "en": "Update on request {reference}: We recorded your order changes. The kitchen will review them again."
+      "es": "Folio: {reference}\n\n*Pedido actualizado*\n\nCocina está revisando tus cambios.",
+      "en": "Reference: {reference}\n\n*Order updated*\n\nThe kitchen is reviewing your changes."
     },
     "order.rejected": {
-      "es": "Actualización de la solicitud con folio {reference}: El pedido de room service fue cancelado porque cocina no puede atenderlo.",
-      "en": "Update on request {reference}: Your room service order was cancelled because the kitchen is unable to fulfil it."
+      "es": "Folio: {reference}\n\n*Pedido cancelado*\n\nLo sentimos, cocina no puede preparar tu pedido en este momento.",
+      "en": "Reference: {reference}\n\n*Order cancelled*\n\nWe’re sorry, the kitchen is unable to prepare your order right now."
     },
     "order.cancelled": {
-      "es": "Actualización de la solicitud con folio {reference}: Tu pedido de room service fue cancelado como solicitaste.",
-      "en": "Update on request {reference}: Your room service order was cancelled as requested."
+      "es": "Folio: {reference}\n\n*Pedido cancelado*\n\nCancelamos tu pedido como nos pediste.",
+      "en": "Reference: {reference}\n\n*Order cancelled*\n\nWe cancelled your order as requested."
     },
     "order.expired": {
-      "es": "Actualización de la solicitud con folio {reference}: El pedido de room service fue cancelado porque no recibimos los cambios solicitados dentro del tiempo de espera.",
-      "en": "Update on request {reference}: Your room service order was cancelled because we did not receive the requested changes before the response deadline."
+      "es": "Folio: {reference}\n\n*Pedido cancelado*\n\nEl plazo para enviar los cambios terminó. Puedes hacer un nuevo pedido desde el menú.",
+      "en": "Reference: {reference}\n\n*Order cancelled*\n\nThe time to submit changes has passed. You can place a new order from the menu."
     },
-    "order.change.title": {"es": "Cambio solicitado", "en": "Change requested"},
-    "order.cancel": {"es": "Cancelar pedido", "en": "Cancel order"},
-    "choose": {"es": "Elegir opción", "en": "Choose an option"},
+    "order.change.title": {
+      "es": "Cambio solicitado",
+      "en": "Change requested"
+    },
+    "order.cancel": {
+      "es": "Cancelar pedido",
+      "en": "Cancel order"
+    },
+    "choose": {
+      "es": "Elegir opción",
+      "en": "Choose an option"
+    },
     "spa.confirmed": {
-      "es": "Actualización de la solicitud con folio {reference}: El equipo de SPA confirmó tu reservación.\nServicio: {service}\nFecha: {date}\nHora: {time}\nTe esperamos.",
-      "en": "Update on request {reference}: The spa team confirmed your booking.\nService: {service}\nDate: {date}\nTime: {time}\nWe look forward to seeing you."
+      "es": "Folio: {reference}\n\n*Tu reservación está confirmada*\n\n*{service}*\n*Fecha:* {date}\n*Hora:* {time}\n\nTe esperamos.",
+      "en": "Reference: {reference}\n\n*Your booking is confirmed*\n\n*{service}*\n*Date:* {date}\n*Time:* {time}\n\nWe look forward to seeing you."
     },
     "spa.alternative": {
-      "es": "Actualización de la solicitud con folio {reference}: El equipo de SPA propone esta alternativa.\nServicio: {service}\nFecha: {date}\nHora: {time}\n¿Deseas aceptarla, cambiar tu solicitud o cancelarla?",
-      "en": "Update on request {reference}: The spa team proposes this alternative.\nService: {service}\nDate: {date}\nTime: {time}\nWould you like to accept it, change your request or cancel it?"
+      "es": "Folio: {reference}\n\n*Tenemos otra opción para ti*\n\n*{service}*\n*Fecha:* {date}\n*Hora:* {time}\n\n¿Te gustaría aceptar esta opción?",
+      "en": "Reference: {reference}\n\n*We have another option for you*\n\n*{service}*\n*Date:* {date}\n*Time:* {time}\n\nWould you like to accept this option?"
     },
     "spa.change": {
-      "es": "Actualización de la solicitud con folio {reference}: Indícanos qué servicio, fecha u hora deseas cambiar. Conservaremos los demás datos y te mostraremos el resumen para confirmar. También puedes cancelar la solicitud.",
-      "en": "Update on request {reference}: Tell us which service, date or time you would like to change. We will keep the other details and show you a summary to confirm. You can also cancel the request."
+      "es": "Folio: {reference}\n\n*Cambios en tu reservación*\n\n¿Qué servicio, fecha u hora te gustaría cambiar? Conservaremos los demás datos.",
+      "en": "Reference: {reference}\n\n*Change your booking*\n\nWhich service, date or time would you like to change? We’ll keep the other details."
     },
     "spa.alternative.accepted": {
-      "es": "Actualización de la solicitud con folio {reference}: Confirmamos tu reservación con la alternativa aceptada.\nServicio: {service}\nFecha: {date}\nHora: {time}\nTe esperamos.",
-      "en": "Update on request {reference}: Your booking is confirmed with the alternative you accepted.\nService: {service}\nDate: {date}\nTime: {time}\nWe look forward to seeing you."
+      "es": "Folio: {reference}\n\n*Confirmamos la opción que elegiste*\n\n*{service}*\n*Fecha:* {date}\n*Hora:* {time}\n\nTe esperamos.",
+      "en": "Reference: {reference}\n\n*We confirmed your new selection*\n\n*{service}*\n*Date:* {date}\n*Time:* {time}\n\nWe look forward to seeing you."
     },
     "spa.updated": {
-      "es": "Actualización de la solicitud con folio {reference}: Registramos los cambios de tu reservación. El equipo revisará la disponibilidad nuevamente.\nServicio: {service}\nFecha: {date}\nHora: {time}",
-      "en": "Update on request {reference}: We recorded your booking changes. The team will check availability again.\nService: {service}\nDate: {date}\nTime: {time}"
+      "es": "Folio: {reference}\n\n*Cambio pendiente de confirmación*\n\n*{service}*\n*Fecha:* {date}\n*Hora:* {time}\n\nSi ya tenías una reservación confirmada, seguirá vigente hasta que se apruebe el cambio.",
+      "en": "Reference: {reference}\n\n*Change pending approval*\n\n*{service}*\n*Date:* {date}\n*Time:* {time}\n\nAny confirmed booking stays in place until the change is approved."
     },
     "spa.cancelled": {
-      "es": "Actualización de la solicitud con folio {reference}: La solicitud de SPA fue cancelada como indicaste.",
-      "en": "Update on request {reference}: Your spa request was cancelled as requested."
+      "es": "Folio: {reference}\n\n*Solicitud cancelada*\n\nCancelamos tu solicitud de spa como nos pediste.",
+      "en": "Reference: {reference}\n\n*Request cancelled*\n\nWe cancelled your spa request as requested."
     },
     "spa.expired": {
-      "es": "Actualización de la solicitud con folio {reference}: Cerramos la solicitud de SPA porque no recibimos tu respuesta dentro del tiempo de espera. Puedes iniciar otra reservación cuando lo desees.",
-      "en": "Update on request {reference}: We closed your spa request because we did not receive your reply before the response deadline. You can start another booking whenever you like."
+      "es": "Folio: {reference}\n\n*Solicitud de spa cerrada*\n\nEl plazo para responder terminó. Puedes solicitar otra reservación cuando gustes.",
+      "en": "Reference: {reference}\n\n*Spa request closed*\n\nThe time to reply has passed. You can make a new booking request at any time."
     },
-    "spa.title": {"es": "Alternativa de SPA", "en": "Spa alternative"},
-    "spa.change.title": {"es": "Cambios de reservación", "en": "Booking changes"},
-    "spa.accept": {"es": "Aceptar alternativa", "en": "Accept alternative"},
-    "spa.edit": {"es": "Cambiar solicitud", "en": "Change request"},
+    "spa.title": {
+      "es": "Alternativa de SPA",
+      "en": "Spa alternative"
+    },
+    "spa.change.title": {
+      "es": "Cambios de reservación",
+      "en": "Booking changes"
+    },
+    "spa.accept": {
+      "es": "Aceptar opción",
+      "en": "Accept option"
+    },
+    "spa.edit": {
+      "es": "Buscar otra opción",
+      "en": "Find another option"
+    },
     "error.retry": {
       "es": "Lo sentimos, no pudimos procesar tu mensaje en este momento. Por favor, intenta nuevamente en unos minutos.",
       "en": "Sorry, we could not process your message right now. Please try again in a few minutes."
@@ -86,6 +116,22 @@
     "error.uncertain": {
       "es": "No pude completar la respuesta a tu mensaje. Consulta el estado de tus solicitudes antes de intentarlo nuevamente; las que ya quedaron registradas no necesitan repetirse.",
       "en": "I could not complete the response to your message. Please check your requests before trying again; requests already recorded do not need to be submitted again."
+    },
+    "spa.unchanged": {
+      "es": "Folio: {reference}\n\n*Tu reservación original sigue confirmada*\n\nEl cambio no se aplicó.\n\n*{service}*\n*Fecha:* {date}\n*Hora:* {time}",
+      "en": "Reference: {reference}\n\n*Your original booking is still confirmed*\n\nThe change was not applied.\n\n*{service}*\n*Date:* {date}\n*Time:* {time}"
+    },
+    "spa.rejected": {
+      "es": "Folio: {reference}\n\n*No pudimos confirmar tu reservación*\n\nPuedes elegir otra fecha o tratamiento.",
+      "en": "Reference: {reference}\n\n*We couldn’t confirm your booking*\n\nYou can choose a different date or treatment."
+    },
+    "spa.cancelled.action": {
+      "es": "Folio: {reference}\n\n*Reservación cancelada*\n\nCancelamos tu reservación de spa como nos pediste.",
+      "en": "Reference: {reference}\n\n*Booking cancelled*\n\nWe cancelled your spa booking as requested."
+    },
+    "spa.link": {
+      "es": "Folio: {reference}\n\n*Elige otra opción*\n\nPuedes cambiar el horario o elegir otro servicio.\n\n{url}\n\nEl hotel revisará tu nueva selección.",
+      "en": "Reference: {reference}\n\n*Choose another option*\n\nPick a different time or service.\n\n{url}\n\nThe hotel will review your new selection."
     }
   }
 }

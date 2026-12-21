@@ -77,7 +77,7 @@ class GuestOrderSessionTest(unittest.TestCase):
 
     def test_result_preserves_exact_link_in_english_and_spanish_without_submitting(self):
         url = "https://hotel.example/guest/order#token=opaque_TEST-23"
-        for locale, phrase in (("en-US", "choose your items"), ("es-MX", "elegir tus productos")):
+        for locale, phrase in (("en-US", "Choose your dishes"), ("es-MX", "Elige tus platillos")):
             with self.subTest(locale=locale), scripted_runtime([], localize=True):
                 request = request_for(locale=locale)
                 request.previousToolResults = [ToolResult(toolCallId=uuid4(), toolName="OPEN_GUEST_ORDER_SESSION",
@@ -126,7 +126,7 @@ class GuestOrderSessionTest(unittest.TestCase):
         with scripted_runtime([]):
             response = plan_v2_turn(request)
         self.assertEqual([], response.toolCalls)
-        self.assertIn("no se ha enviado", response.messages[0].text)
+        self.assertIn("Tu pedido no se envió", response.messages[0].text)
 
     def test_unfocused_kitchen_cancellation_completes_existing_task_without_launch(self):
         from tests.test_multilingual_understanding import task_operation

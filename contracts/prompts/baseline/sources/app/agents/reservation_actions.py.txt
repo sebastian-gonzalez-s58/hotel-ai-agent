@@ -1,4 +1,5 @@
 """Fresh confirmations for advertised reservation actions; old menus only select a source."""
+from app.agents import folios
 from app.core.latency import timed
 import re
 from uuid import uuid4
@@ -39,9 +40,8 @@ def plan_reservation_action(request, latest, scope=None):
                 or scope.replyActionEvidence != latest.text): return None
         if scope.kind != 'STATUS_REQUEST' and (state.get('spaDraft') or state.get('pendingOffering')
                 or any(o.pendingConversationTasks for o in operations.values())): return None
-        candidates = [o for o in operations.values() if o.referenceCode and re.search(
-            r'(?<![\w-])'+re.escape(o.referenceCode)+r'(?![\w-])',latest.text,re.I)]
-        if not candidates and not re.search(r'\bREQ-[\w-]+',latest.text,re.I):
+        candidates = [o for o in operations.values() if folios.matches(o, latest.text)]
+        if not candidates and not folios.REFERENCE.search(latest.text):
             candidates = [o for o in operations.values() if scope.offeringCode == o.offeringCode]
         action = scope.replyAction
         if len(candidates) == 1: source_id = str(candidates[0].operationId)
@@ -57,10 +57,10 @@ def plan_reservation_action(request, latest, scope=None):
         operation = None
     if not operation:
         return say('No pude identificar esa reservación. Indícame su folio para revisar el estado.', 'I could not identify that reservation. Please provide its reference so I can check its status.')
-    ref = operation.referenceCode or str(operation.operationId)
+    ref = operation.referenceCode
     if operation.lifecycle == 'CANCELLED':
-        return say(f'La reservación {ref} ya está cancelada. Ese botón no la reactiva; puedes solicitar una reservación nueva.',
-                   f'Reservation {ref} is already cancelled. That button does not reactivate it; you can request a new booking.')
+        return say(folios.header(ref, True) + f'Tu reservación ya está cancelada. Ese botón no la reactiva; puedes solicitar una reservación nueva.',
+                   folios.header(ref, False) + f'Your reservation is already cancelled. That button does not reactivate it; you can request a new booking.')
     if operation.detailedStatus == 'SERVICE_COMPLETED':
         return say(f'El servicio de la reservación {ref} ya se realizó. Para otra fecha o tratamiento, puedes solicitar una reservación nueva.',
                    f'The service for reservation {ref} has already been completed. You can request a new booking for another date or treatment.')
@@ -78,18 +78,18 @@ def plan_reservation_action(request, latest, scope=None):
     available = next((a for a in operation.availableActions if a.actionCode == 'RESERVATION_'+str(action)),None)
     if not available or operation.lifecycle in {'COMPLETED','CANCELLED','FAILED'}:
         if operation.pendingConversationTasks:
-            return say(f'La reservación {ref} espera tu respuesta en el menú de seguimiento actual del SPA. Ese botón pertenece a una revisión anterior; no modifiqué la reservación.',
-                       f'Reservation {ref} is waiting for your response in the current SPA follow-up menu. That button belongs to an earlier review; I did not modify the reservation.')
+            return say(folios.header(ref, True) + f'Tu reservación espera tu respuesta en el menú de seguimiento actual del SPA. Ese botón pertenece a una revisión anterior; no modifiqué la reservación.',
+                       folios.header(ref, False) + f'Your reservation is waiting for your response in the current SPA follow-up menu. That button belongs to an earlier review; I did not modify the reservation.')
         detail = 'está confirmada' if operation.detailedStatus == 'RESERVATION_CONFIRMED' else 'está en revisión' if operation.lifecycle == 'WAITING_FOR_STAFF' else 'tiene otro estado'
         detail_en = 'is confirmed' if operation.detailedStatus == 'RESERVATION_CONFIRMED' else 'is under review' if operation.lifecycle == 'WAITING_FOR_STAFF' else 'has a different status'
-        return say(f'La reservación {ref} {detail}. Ese botón corresponde a un paso anterior. No hice cambios; consulta las opciones actuales de la reservación.',
-                   f'Reservation {ref} {detail_en}. That button belongs to an earlier step. I made no changes; please use the current reservation options.')
+        return say(folios.header(ref, True) + f'Tu reservación {detail}. Ese botón corresponde a un paso anterior. No hice cambios; consulta las opciones actuales de la reservación.',
+                   folios.header(ref, False) + f'Your reservation {detail_en}. That button belongs to an earlier step. I made no changes; please use the current reservation options.')
     pending = state.get('reservationAction') or {}
     if confirm:
         if (pending != {'operationId':source_id,'version':int(confirm[2]),'token':confirm[3],'action':action}
                 or operation.version != int(confirm[2])):
-            return say(f'El estado de la reservación {ref} cambió o esa confirmación ya fue utilizada. Solicita de nuevo la acción para revisar los datos actuales.',
-                       f'Reservation {ref} changed or that confirmation was already used. Please request the action again to review its current details.')
+            return say(folios.header(ref, True) + 'El estado de tu reservación cambió o esa confirmación ya fue utilizada. Solicita de nuevo la acción para revisar los datos actuales.',
+                       folios.header(ref, False) + f'Your reservation changed or that confirmation was already used. Please request the action again to review its current details.')
         if DomainToolName.EXECUTE_SERVICE_ACTION not in request.toolPolicy.allowedTools or request.toolPolicy.maxToolCalls<1:
             return say('No puedo enviar esta acción en este momento.', 'I cannot submit this action right now.')
         return _reply(request,state,calls=[{'toolName':'EXECUTE_SERVICE_ACTION','targetOperationId':source_id,
@@ -99,7 +99,7 @@ def plan_reservation_action(request, latest, scope=None):
     token=uuid4().hex
     state['reservationAction']={'operationId':source_id,'version':operation.version,'token':token,'action':action}
     prefix=f'reservation-confirm:{source_id}:{operation.version}:{token}'
-    text = (f'Reservación {ref}:\n' if es else f'Reservation {ref}:\n') + _fields_text(request,operation.input)
+    text = folios.header(ref, es) + ('*Tu reservación*\n\n' if es else '*Your reservation*\n\n') + _fields_text(request,operation.input)
     text += ('\n¿Confirmas que deseas cancelar esta reservación?' if es else '\nDo you confirm that you want to cancel this reservation?') if action=='CANCEL' else (
         '\n¿Quieres solicitar un cambio? Recogeré los nuevos datos para aprobación del equipo.' if es else
         '\nWould you like to request a change? I will collect the new details for staff approval.')
