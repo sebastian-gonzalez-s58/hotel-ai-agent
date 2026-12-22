@@ -144,7 +144,18 @@ class Reader:
                 continue
             if isinstance(value,(dict,list)) and value:
                 documents.append(value)
-        return {"title":title,"text":text,"documents":documents}
+        # Read only the references. Network requests for images stay blocked in Playwright.
+        photos = page.locator("img").evaluate_all("""nodes => nodes.slice(0,500).flatMap(img => {
+            const src = img.dataset.src || img.getAttribute('src');
+            if (!src || src.length > 2048 || src.startsWith('data:')) return [];
+            const card = img.closest('article,li,[itemtype*="Product"]');
+            const heads = card?.querySelectorAll('h1,h2,h3,h4,[itemprop=name]');
+            const heading = card?.querySelectorAll('img').length === 1 && heads?.length === 1
+                ? heads[0].innerText : '';
+            const label = heading || img.alt;
+            return label && label.length <= 200 ? [[label,src]] : [];
+        })""")
+        return {"title":title,"text":text,"documents":documents,"url":self.url,"photos":photos}
 
     def visit(self,page):
         self.navigate(page,self.url)
