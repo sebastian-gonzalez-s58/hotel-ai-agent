@@ -2,7 +2,8 @@
 from dataclasses import dataclass, field
 from decimal import Decimal
 import re
-from app.services.catalog_files import MAX_ROWS, number, norm
+from app.services.catalog_files import FIELDS, MAX_ROWS, OFFER_FIELDS, bind_offers, money_column, number, norm
+from app.services.catalog_images import item_photos
 
 _PRIVATE = re.compile(r"password|authorization|credential|token|email|phone|cookie|secret|session|api.?key", re.I)
 MAX_RECORDS = 6000
@@ -20,6 +21,8 @@ class UnrelatedData(MappingError):
 class Record:
     values: dict
     parent: object = None
+    offer_windows: object = None
+    photos: list = field(default_factory=list)
 
 
 @dataclass
@@ -42,7 +45,8 @@ def _flatten(obj, prefix="", depth=0):
             nested, lists = _flatten(value, col+".", depth+1)
             fields.update(nested)
             children.update(lists)
-        elif isinstance(value,list) and any(isinstance(x,(dict,list)) for x in value):
+        elif isinstance(value,list) and (norm(col) in ('offerwindows','promotionwindows','promowindows')
+                                       or any(isinstance(x,(dict,list)) for x in value)):
             children[col] = value
         elif value is not None and (not isinstance(value,list) or value):
             fields[col] = value
@@ -69,16 +73,17 @@ class Collections:
         self.count = 0
         self.text = {}
 
-    def add(self, source, documents, text=None):
+    def add(self, source, documents, text=None, *, base_url=""):
         if text is not None:
             self.text[source] = " ".join(text.casefold().split())
         for document in documents:
-            self._add(source, document if isinstance(document,list) else [document], "$", "", None, 0)
+            self._add(source, document if isinstance(document,list) else [document], "$", "", None, 0, base_url)
 
-    def _add(self, source, items, path, parent_table, parent, depth):
+    def _add(self, source, items, path, parent_table, parent, depth, base_url):
         if depth>10:
             raise MappingError("Demasiados niveles en el catálogo.")
-        rows = [_flatten(item) for item in items if isinstance(item,dict)]
+        objects = [item for item in items if isinstance(item,dict)]
+        rows = [_flatten(item) for item in objects]
         if not rows:
             return
         self.count += len(rows)
@@ -99,11 +104,16 @@ class Collections:
             table_id = "T"+str(len(self.tables)+1)
             table = self.tables[table_id] = Table(path,parent_table)
         table.columns.update(keys)
-        for values,children in rows:
-            row = Record(values,parent)
+        for obj,(values,children) in zip(objects,rows):
+            row = Record(values,parent,photos=item_photos(obj, base_url))
             table.parts.setdefault(source,[]).append(row)
             for name,children_rows in children.items():
-                self._add(source,children_rows,path+"."+name,table_id,row,depth+1)
+                if norm(name) in ('offerwindows','promotionwindows','promowindows'):
+                    # These are validated directly as weekly windows, not as a
+                    # separate product collection or references to add-ons.
+                    row.offer_windows = children_rows
+                    continue
+                self._add(source,children_rows,path+"."+name,table_id,row,depth+1,base_url)
 
     def references(self,tid):
         """Discover array-to-key joins by matching values only within the same source."""
@@ -233,7 +243,7 @@ class Collections:
                 raise MappingError("Hay más de una interpretación para la misma tabla.")
             seen.add(spec["table"])
             fields = self.fields(table,spec,{"name","code","category","description","price","currency",
-                                              "duration","active","available","alcohol","offer",
+                                              "duration","active","available","alcohol","itemType",*OFFER_FIELDS,
                                               "schedule","bufferBeforeMinutes","bufferAfterMinutes"})
             if "name" not in fields:
                 raise MappingError("No se identificó el nombre.")
@@ -250,7 +260,9 @@ class Collections:
                     fields.setdefault("active",col)
                 elif k in {"available","isavailable","disponible","instock","verfugbar"}:
                     fields.setdefault("available",col)
-            spec["fields"]=fields
+                elif k in FIELDS['itemType'].split('|'):
+                    fields.setdefault("itemType",col)
+            spec["fields"]=bind_offers(table.columns, fields)
             options = spec.get("options") or []
             if not isinstance(options,list) or len(options)>12:
                 raise MappingError("Revisa las opciones del catálogo.")
@@ -364,8 +376,7 @@ def inactive(value):
 
 def minor_units(fields):
     # Never let a model guess a scale from the magnitude of an amount.
-    price = norm(fields.get("price",""))
-    return price.endswith(("cents","centavos","centimes","centimos","minorunits","minor","pennies"))
+    return money_column(fields.get("price",""))[1]
 
 
 def amount(value, minor):
@@ -380,6 +391,10 @@ def project(record,fields,links,src):
     if (not isinstance(row.get("name"),str) or not row["name"].strip()
             or any(isinstance(v,(list,dict)) for v in row.values())):
         raise MappingError("Un artículo tiene datos incompletos o no escalares.")
+    if record.offer_windows is not None:
+        row['offerWindows'] = record.offer_windows
+    if record.photos:
+        row['_photos'] = record.photos
     if type(row.get("code")) is int:
         row["code"]="I"+str(row["code"])
     if "currency" in row:
@@ -393,6 +408,9 @@ def project(record,fields,links,src):
         row["status"]=status
     minor=minor_units(fields)
     base=amount(row["price"],minor) if row.get("price") not in (None,"") else None
+    for key in ("offer", "offerAmount", "offerPrice"):
+        if key in row and money_column(fields[key])[1] and number(row[key]) is not None:
+            row[key] = str(amount(row[key],True))
     options=[]
     for mapping,kind,mode,left,index,cents in links:
         if left:
@@ -457,8 +475,9 @@ Ejemplo de formato (las columnas reales pueden ser totalmente distintas):
 Para una categoría en otra tabla puedes añadir "categoryLookup":{"table":"T4","from":"categoryId","to":"id","label":"title"} al mapa principal únicamente si el nombre de la categoría no está disponible en la propia fila ni en su padre.
 Usa active y available solo para estado y disponibilidad global, nunca entrega, visibilidad de imágenes o recomendaciones. Para opciones anidadas sin referencias usa la relación padre sin from ni to. No propongas un vínculo si no existe.
 Usa los IDs y nombres de columnas EXACTOS de la muestra. Un mapa por tabla de artículos principales, sin categorías, imágenes, anuncios, opciones ni recomendaciones como artículos.
-fields puede incluir SOLO name, code, category, description, price, currency, duration (minutos), active, available, alcohol, offer, schedule (texto de horarios semanales), bufferBeforeMinutes, bufferAfterMinutes. Para FAQ name=pregunta, description=respuesta.
+fields puede incluir SOLO name, code, itemType (naturaleza del artículo), category, description, price, currency, duration (minutos), active, available, alcohol, schedule (texto de horarios semanales), bufferBeforeMinutes, bufferAfterMinutes y estos campos opcionales de promoción: offerPrice (precio final), offerPercent (porcentaje), offerAmount (importe a descontar), offerDiscount (descuento de unidad incierta), offer (oferta), offerType, offerName, offerCurrency, offerStartDate, offerEndDate, offerSchedule, offerDays, offerStartTime, offerEndTime. Para FAQ name=pregunta, description=respuesta.
 Prefiere el nombre visible, identificador propio estable, descripción completa y precio normal del servicio en el establecimiento. No uses ofertas como precio base.
+Distingue precio original de precio en oferta y solo usa ofertas del MISMO canal que el precio base. No trates una diferencia de precio entre dos secciones como una oferta. La falta de horarios o vigencia de una oferta no requiere una pregunta en este paso.
 En fields usa ../campo para el padre inmediato o la clave plana exacta para un atributo anidado. No hagas cálculos. Mapea la columna de precio original independiente de su escala.
 links contiene uniones por IDs ya verificadas en todas las secciones. Si apuntan a complementos, usa literalmente table/from/to de cada link al definir la opción. No conviertas etiquetas, imágenes ni categorías en extras.
 Incluye TODAS las variantes obligatorias (kind variant) y complementos opcionales (kind extra) con fields name, price, group (solo si nombra un grupo real), active si existen. mode total para precio completo por variante, delta para recargo. Para opciones descendientes omite from/to; para tablas independientes relaciona por from (campo de ID o lista de IDs del artículo) y to (columna de la otra tabla).

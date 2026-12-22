@@ -43,6 +43,20 @@ def get_catalog(code: str) -> dict[str, Any]:
     return payload if isinstance(payload, dict) else {}
 
 
+def get_guest_promotions() -> dict[str, Any] | None:
+    """Read current hotel offers, bypassing the catalog TTL on pauses and schedule changes."""
+    if not settings.is_chatbotinn_api_configured:
+        return None
+    try:
+        data = _request("GET", "/api/agent/promotions",
+                        timeout=min(4.0, settings.chatbotinn_api_timeout_seconds))
+        if isinstance(data, dict) and isinstance(data.get("promotions"), list):
+            return data
+    except (httpx.HTTPError, ValueError) as exc:
+        logger.warning("Hotel promotions unavailable (%s)", type(exc).__name__)
+    return None
+
+
 def post_ai_model_call(payload: dict[str, Any]) -> None:
     if not settings.is_chatbotinn_api_configured:
         return

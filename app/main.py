@@ -4,7 +4,8 @@ from collections.abc import Callable
 from typing import Any
 
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, status
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
+from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from app.core.concurrency import agent_request_semaphore
@@ -117,6 +118,28 @@ v2_router = APIRouter(
 
 
 from app.services.catalog_import import ImportRequest, analyze as analyze_catalog
+from app.services.catalog_images import download_image
+
+
+class CatalogImageRequest(BaseModel):
+    url: str = Field(min_length=1, max_length=2048)
+
+
+@v2_router.post("/catalog/image", response_class=Response)
+def catalog_image(request: CatalogImageRequest,
+                  timestamp: str | None = Header(default=None, alias="X-ChatbotInn-Timestamp"),
+                  idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+                  request_id: str | None = Header(default=None, alias="X-Request-Id")):
+    if timestamp or idempotency_key:
+        verify_v2_request_headers(timestamp=timestamp, idempotency_key=idempotency_key,
+                                  request_id=request_id, agent_turn_id=idempotency_key or "")
+    try:
+        return Response(download_image(request.url), media_type="image/webp",
+                        headers={"Cache-Control": "no-store"})
+    except BlockingIOError:
+        raise HTTPException(503, "Otra imagen está en proceso.", headers={"Retry-After": "1"}) from None
+    except ValueError:
+        raise HTTPException(422, "No se pudo importar la imagen pública.") from None
 
 
 @v2_router.post("/catalog-imports")
