@@ -1,8 +1,8 @@
 {
   "version": 1,
-  "baseline_index_sha256": "f3ca22373c184123544a696950844d2fd8f9efac5d5b38f58aa3358def4e188a",
-  "evidence": "docs/catalog-filter-review.md",
+  "baseline_index_sha256": "30f23f82830d8a37b518683db7a16d6e525e136a78f2ef8eb42c7866c84b09e1",
+  "evidence": "docs/catalog-criteria-review.md",
   "human_approval": false,
   "reviewer": "Codex implementation review",
-  "reason": "Distinguish physical goods, food orders and reservations in guest routing and support reversible staff filters in mixed catalog imports."
+  "reason": "Validate mixed-source type evidence and evaluate read-only staff predicates on the full eligible catalog before review."
 }

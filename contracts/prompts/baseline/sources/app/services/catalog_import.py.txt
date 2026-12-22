@@ -16,7 +16,9 @@ from app.services.catalog_promotions import OFFER_TASK, PRICED, approved_schema,
 from app.services.catalog_dialogue import (
     BOOKING_FIELDS, BOOKING_TASK, DIALOGUE_TASK, booking_values, code_of, dialogue, expand_groups,
 )
-from app.services.catalog_filter import FILTER_TASK, editable, eligible, selection, simple_filter
+from app.services.catalog_filter import FILTER_TASK, classes_for, editable, eligible, selection, simple_filter
+from app.services import catalog_query as query
+from app.core.errors import AgentDependencyError, AgentModelError, AgentTimeoutError
 from app.services.openai_client import call_openai_json_result
 
 
@@ -228,9 +230,16 @@ def analyze(req, *, one_off=False):
     booking = req.catalogType == 'BOOKABLE_SERVICE'
     priced = req.catalogType in PRICED
     def assign_codes():
+        reserved = {code_of(r) for r in raw if code_of(r)}
+        next_free = len(raw) + 1
         for i, row in enumerate(raw, 1):
             if not code_of(row) and not row.get('option'):
-                row['code'] = 'AUTO-' + str(i)
+                code = 'AUTO-' + str(i)
+                while code in reserved:
+                    code = 'AUTO-' + str(next_free)
+                    next_free += 1
+                row['code'] = code
+                reserved.add(code)
     assign_codes()
     index = {code_of(r): r for r in req.context if editable(r)}
     schedules = {code_of(r): r['schedule'] for r in raw if booking and r.get('schedule')}
@@ -239,7 +248,9 @@ def analyze(req, *, one_off=False):
         context = [dict(r, schedule=schedules[code_of(r)]) if code_of(r) in schedules else r for r in context]
     schedules_only = schedules and not notes and not req.text.strip()
     plan = simple_filter(req.text) if req.text.strip() and (req.context or raw or notes) else None
-    if (req.text.strip() and not plan) or notes or schedules:
+    instruction = query.followup(req.text, req.history)
+    querying = bool((context or notes) and not plan and (query.intent(instruction) or query.help_request(instruction)))
+    if (req.text.strip() and not plan and not querying) or notes or schedules:
         result=model(
             'Extrae artículos del texto, o aplica solo los cambios solicitados en instrucciones a las filas existentes. '
             'Devuelve {"rows":[{"code":"...", "name":"...", "category":"...", "description":"...", '
@@ -262,15 +273,16 @@ def analyze(req, *, one_off=False):
             'extras sin especificar bajas. Para estas instrucciones globales no repitas las filas. '
             'Máximo 100 filas generadas por respuesta. ' + DIALOGUE_TASK + FILTER_TASK + (BOOKING_TASK if booking else '') +
             (OFFER_TASK if priced else ''),
-            dialogue(req, notes, context))
+            dialogue(req, notes, context, extracting=bool(plan or querying)))
         if isinstance(result.get('reply'), str):
             reply = result['reply'].strip()[:1600]
         if result.get('intent') == 'consulta':
             # Never turn an example or an explanation into a patch or a removal policy.
             result = {}
-        if req.text.strip() and not plan and 'filter' in result and result['filter'] is not None:
-            plan = result['filter']
-        if plan is not None:
+        if req.text.strip() and not plan and not querying and isinstance(result.get('filter'),dict):
+            # Unexpected languages can still signal a query. Never use model-generated row IDs.
+            querying = True
+        if plan is not None or querying:
             # A selection can never turn into an item edit, publication or a removal policy.
             if req.context or (context and not notes):
                 result = {'rows':result.get('rows', [])} if schedules else {}
@@ -419,13 +431,56 @@ def analyze(req, *, one_off=False):
             item["warnings"]=[w for w in item["warnings"] if not w.startswith(("Conflicto en price ","Conflicto en currency "))]
             item["warnings"].append("Hay precios distintos para este código. Elige el importe correcto.")
     out=dict(rows=list(result.values()),questions=list(dict.fromkeys(questions))[:12],usage=usage)
-    if plan is not None or not req.context:
-        selected, explanation = selection(context if req.context else raw, req.catalogType, plan,
-                                          model if calls < 3 and time.monotonic() + 22 < deadline else None)
+    if plan is not None or querying or not req.context:
+        # Classify the source before any other constraints, even on the very first message.
+        def available_model():
+            return model if calls < 3 and time.monotonic() + 22 < deadline else None
+        typed=req.catalogType in query.TYPE_BY_CATALOG
+        entries=context if req.context else out['rows']
+        classes={}
+        if typed:
+            classes=classes_for(context if req.context else raw,available_model() if plan or querying else None)
+            for row in entries:
+                code=code_of(row)
+                if code not in classes:
+                    classes[code]='UNKNOWN'
+                if not req.context:
+                    row['itemType']=classes[code]
+        source=[dict(r,classification=classes.get(code_of(r))) for r in entries] if typed else entries
+        if not req.context and priced:
+            source=[dict(r,hasPromotion=bool(r.get('offer'))) for r in source]
+        notice=''
+        if querying:
+            rule=None
+            try:
+                def planner(task, payload):
+                    fn=available_model()
+                    if not fn:
+                        raise ValueError('No query budget')
+                    return fn(task,payload)
+                rule,notice=query.translate(instruction, source, req.history, planner)
+                if rule is not None:
+                    if rule=={'action':'CLEAR'}:
+                        plan=rule
+                    else:
+                        plan,notice=query.evaluate(rule,source,req.catalogType)
+                elif not notice:
+                    notice=query.CLARIFY
+            except (ValueError,TypeError,OverflowError,AgentDependencyError,AgentModelError,AgentTimeoutError):
+                notice=query.CLARIFY
+            # An unresolved request on upload must not default to importing everything.
+            if not req.context and notice and not plan and not query.help_request(instruction) and (
+                    not isinstance(rule,dict) or rule.get('action')!='COUNT'):
+                plan={'action':'ONLY','codes':[]}
+        if notice and req.context:
+            out['reply']=notice
+            return out
+        selected, explanation = selection(source, req.catalogType, plan, available_model(),
+                                          classes=classes,initial=not req.context)
         if selected:
             out['filter'] = selected
-        if explanation:
-            reply = explanation
+        if notice or explanation:
+            reply = notice or explanation
     if policy:
         out["policy"] = policy
     if reply:
