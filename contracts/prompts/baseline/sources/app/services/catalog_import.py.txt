@@ -2,6 +2,7 @@
 import json
 import os
 import base64
+from copy import deepcopy
 import hashlib
 import time
 from urllib.parse import urlsplit
@@ -10,10 +11,15 @@ import re
 from uuid import UUID
 from pydantic import BaseModel, Field
 from app.services.catalog_files import MAX_ROWS, FIELDS, norm, number, unpack, table
+from app.services.catalog_images import IMAGE_COLUMNS, photo_index
 from app.services.catalog_mapping import Collections, MappingError, TASK, UnrelatedData
+from app.services.catalog_promotions import OFFER_TASK, PRICED, approved_schema, merge_offers, propose
 from app.services.catalog_dialogue import (
     BOOKING_FIELDS, BOOKING_TASK, DIALOGUE_TASK, booking_values, code_of, dialogue, expand_groups,
 )
+from app.services.catalog_filter import FILTER_TASK, classes_for, editable, eligible, selection, simple_filter
+from app.services import catalog_query as query
+from app.core.errors import AgentDependencyError, AgentModelError, AgentTimeoutError
 from app.services.openai_client import call_openai_json_result
 
 
@@ -79,6 +85,7 @@ def analyze(req, *, one_off=False):
     deadline=time.monotonic()+(110 if one_off else 58)
     labels=[u.name for u in req.files]
     dynamic={}
+    bases={}
     uploads=list(req.files)
     remaining=MAX_BYTES-sum(len(f.content)//4*3-f.content[-2:].count('=') for f in uploads)
     if remaining<0:
@@ -96,11 +103,16 @@ def analyze(req, *, one_off=False):
             remaining-=max(size,len(json.dumps(sections,ensure_ascii=False).encode()))
             for section in sections:
                 dynamic[len(uploads)]=section
+                bases[len(uploads)]=section.get("url") or url
                 labels.append(origin+" · "+section["title"])
                 uploads.append(Upload(name=labels[-1][:180],content=""))
         else:
             remaining-=size
             labels.append(origin)
+            bases[len(uploads)]=url
+            if ext=="html-photos":
+                dynamic[len(uploads)]=json.loads(base64.b64decode(content))
+                content=""
             uploads.append(Upload(name=f"Enlace {n}.{ext}",content=content))
         if remaining<0:
             raise ValueError("Los documentos superan los 3 MB.")
@@ -124,9 +136,12 @@ def analyze(req, *, one_off=False):
                 document=json.loads(base64.b64decode(upload.content,validate=True).decode("utf-8-sig"),parse_float=str)
                 # Preserve the fast path for unambiguous, flat table exports.
                 flat=document if isinstance(document,list) else [document]
-                aliases={key for choices in FIELDS.values() for key in choices.split("|")}
+                aliases={key for choices in FIELDS.values() for key in choices.split("|")} | set(IMAGE_COLUMNS)
                 if not flat or not all(isinstance(row,dict) and row and all(
-                        norm(k) in aliases and not isinstance(v,(list,dict)) for k,v in row.items()) for row in flat):
+                        norm(k) in aliases and (not isinstance(v,(list,dict)) or
+                            norm(k) in IMAGE_COLUMNS or
+                            norm(k) in FIELDS['offer'].split('|') and isinstance(v,dict))
+                        for k,v in row.items()) for row in flat):
                     documents[idx]=([document],None)
                     json_sources[idx]="JSON"
                     continue
@@ -141,16 +156,18 @@ def analyze(req, *, one_off=False):
             if not data:
                 raise ValueError("No hay tablas visibles")
             for name,rows in data:
-                parsed=table(rows,idx,name)
+                parsed=table(rows,idx,name,base_url=bases.get(idx,""))
                 if parsed is None:
                     key=signature("sheet",rows[0][1])
                     saved=req.approvedMappings.get(key)
                     mapping=saved or next((f["plan"] for f in formats if f["key"]==key),None)
                     if not mapping:
+                        sample=[(n,["[enlace]" if isinstance(v,str) and "://" in v else v for v in cells])
+                                for n,cells in rows[:4]]
                         resp=model('Mapea los encabezados exactos a estos campos: '+','.join(FIELDS)+
-                                   '. Responde {"mapping":{"encabezado":"campo"}}. Omite los desconocidos.',rows[:4])
+                                   '. Responde {"mapping":{"encabezado":"campo"}}. Omite los desconocidos.',sample)
                         mapping={k:v for k,v in resp.get('mapping',{}).items() if k in rows[0][1] and v in FIELDS}
-                    parsed=table(rows,idx,name,mapping)
+                    parsed=table(rows,idx,name,mapping,base_url=bases.get(idx,""))
                     remember(key,"sheet",mapping,bool(saved))
                 if not parsed:
                     raise ValueError("No identifiqué artículos en "+name)
@@ -168,7 +185,7 @@ def analyze(req, *, one_off=False):
             payload=json.dumps(documents[idx][0],sort_keys=True,ensure_ascii=False)
             return (-len(payload),hashlib.sha256(payload.encode()).digest())
         for idx in sorted(documents,key=source_order):
-            collections.add(idx,*documents[idx])
+            collections.add(idx,*documents[idx],base_url=bases.get(idx,""))
         # Number tables by structure rather than data, filenames or first occurrence.
         def identity(tid):
             t=collections.tables[tid]
@@ -185,9 +202,11 @@ def analyze(req, *, one_off=False):
         mapped_rows={}
         if sample:
             saved=req.approvedMappings.get(key)
+            if not saved and req.approvedMappings:
+                saved=approved_schema(shape,req.approvedMappings,signature)
             correction=""
             for attempt in range(2):
-                proposal=saved or model(TASK+correction, sample)
+                proposal=deepcopy(saved) if saved else model(TASK+correction, sample)
                 try:
                     mapped_rows=collections.apply(proposal)
                     if mapped_rows and not proposal.get("questions") and all(mapped_rows.get(i) for i in json_sources):
@@ -216,21 +235,35 @@ def analyze(req, *, one_off=False):
             if len(raw)>MAX_ROWS:
                 raise ValueError("Máximo 500 filas por importación")
 
+    # Keep URLs out of the language model. Only a concrete source row can supply photos.
+    photos = {id(row): row.pop('_photos') for row in raw if '_photos' in row}
+    photos_by_name = {idx: photo_index(section) for idx,section in dynamic.items()}
     policy = {}
     reply = ""
     booking = req.catalogType == 'BOOKABLE_SERVICE'
+    priced = req.catalogType in PRICED
     def assign_codes():
+        reserved = {code_of(r) for r in raw if code_of(r)}
+        next_free = len(raw) + 1
         for i, row in enumerate(raw, 1):
             if not code_of(row) and not row.get('option'):
-                row['code'] = 'AUTO-' + str(i)
+                code = 'AUTO-' + str(i)
+                while code in reserved:
+                    code = 'AUTO-' + str(next_free)
+                    next_free += 1
+                row['code'] = code
+                reserved.add(code)
     assign_codes()
-    index = {code_of(r): r for r in req.context}
+    index = {code_of(r): r for r in req.context if editable(r)}
     schedules = {code_of(r): r['schedule'] for r in raw if booking and r.get('schedule')}
-    context = req.context or [r for r in raw if not r.get('option')]
+    context = [r for r in (req.context or raw) if eligible(r)]
     if schedules and req.context:
         context = [dict(r, schedule=schedules[code_of(r)]) if code_of(r) in schedules else r for r in context]
     schedules_only = schedules and not notes and not req.text.strip()
-    if req.text.strip() or notes or schedules:
+    plan = simple_filter(req.text) if req.text.strip() and (req.context or raw or notes) else None
+    instruction = query.followup(req.text, req.history)
+    querying = bool((context or notes) and not plan and (query.intent(instruction) or query.help_request(instruction)))
+    if (req.text.strip() and not plan and not querying) or notes or schedules:
         result=model(
             'Extrae artículos del texto, o aplica solo los cambios solicitados en instrucciones a las filas existentes. '
             'Devuelve {"rows":[{"code":"...", "name":"...", "category":"...", "description":"...", '
@@ -251,13 +284,24 @@ def analyze(req, *, one_off=False):
             'options "keep" si quiere conservar todos los extras actuales, "merge" si pide actualizar los extras '
             'conservando los ausentes, "replace" si pide explícitamente retirar los ausentes, "review" si pide actualizar '
             'extras sin especificar bajas. Para estas instrucciones globales no repitas las filas. '
-            'Máximo 100 filas generadas por respuesta. ' + DIALOGUE_TASK + (BOOKING_TASK if booking else ''),
-            dialogue(req, notes, context))
+            'Máximo 100 filas generadas por respuesta. ' + DIALOGUE_TASK + FILTER_TASK + (BOOKING_TASK if booking else '') +
+            (OFFER_TASK if priced else ''),
+            dialogue(req, notes, context, extracting=bool(plan or querying)))
         if isinstance(result.get('reply'), str):
             reply = result['reply'].strip()[:1600]
         if result.get('intent') == 'consulta':
             # Never turn an example or an explanation into a patch or a removal policy.
             result = {}
+        if req.text.strip() and not plan and not querying and isinstance(result.get('filter'),dict):
+            # Unexpected languages can still signal a query. Never use model-generated row IDs.
+            querying = True
+        if plan is not None or querying:
+            # A selection can never turn into an item edit, publication or a removal policy.
+            if req.context or (context and not notes):
+                result = {'rows':result.get('rows', [])} if schedules else {}
+                schedules_only = bool(schedules)
+            else:
+                result = {'rows':result.get('rows', [])}
         rules = result.get('policy')
         if isinstance(rules, dict):
             policy = {k: True for k in ('existingOnly', 'pricesOnly') if rules.get(k) is True}
@@ -302,7 +346,7 @@ def analyze(req, *, one_off=False):
             else:
                 questions.append('No pude vincular una sugerencia. Revisa el código '+code[:90])
         assign_codes()
-        groups = expand_groups(result, context or raw, questions)
+        groups = expand_groups(result, [r for r in (context or raw) if editable(r)], questions)
         current = {code_of(r) for r in raw}
         # A follow-up may modify only a group, without individual rows in the model response.
         for code in index:
@@ -321,6 +365,9 @@ def analyze(req, *, one_off=False):
     if len(raw)>MAX_ROWS:
         raise ValueError("Máximo 500 filas")
     result={}
+    images={}
+    conflicts=set()
+    offers={}
     extras=[]
     for r in raw:
         code=code_of(r)
@@ -354,8 +401,8 @@ def analyze(req, *, one_off=False):
             row['warnings'].extend(r.get("sourceWarnings",[]))
         if r['source']['file']>=len(req.files) and row['inferred']:
             row['warnings'].append('Confirma los datos interpretados de la página o documento enlazado.')
-        if r.get('offer') is not None:
-            row['warnings'].append('Oferta sin aplicar: '+str(r['offer'])[:45])
+        if priced:
+            offers.setdefault(code,[]).append(propose(r, index.get(code, {}).get('offer')))
         if r.get('price') is not None and row['price'] is None:
             row['warnings'].append('Confirma el precio: '+str(r['price'])[:45])
         if variants!='0' and not count:
@@ -363,6 +410,17 @@ def analyze(req, *, one_off=False):
         if status and row['available'] is None:
             row['warnings'].append('Estado desconocido: '+status[:40])
         old=result.get(code)
+        urls=photos.get(id(r))
+        if not urls:
+            label=' '.join(row['name'].casefold().split())
+            matched=photos_by_name.get(r['source']['file'],{}).get(label)
+            if matched:
+                urls=[matched]
+        if urls:
+            if code in images and images[code][0]!=urls[0]:
+                conflicts.add(code)
+            else:
+                images[code]=list(dict.fromkeys(images.get(code,[])+urls))[:8]
         if r['source']['file'] in mapped and (opts or r.get('optionsProvided')):
             row['optionsProvided']=True
         if old:
@@ -388,6 +446,17 @@ def analyze(req, *, one_off=False):
     if len(result)>MAX_ROWS:
         raise ValueError("Máximo 500 artículos")
     for item in result.values():
+        if item['code'] in conflicts:
+            item['warnings'].append("Se encontraron distintas fotos principales. Se conservará la imagen actual.")
+        elif item['code'] in images:
+            urls=images[item['code']]
+            item['imageUrl']=urls[0]
+            if len(urls)>1:
+                item['imageUrls']=urls
+        if item['code'] in offers:
+            offer = merge_offers(offers[item['code']])
+            if offer:
+                item['offer'] = offer
         if item.get("priceChoices"):
             item["priceChoices"].sort(key=lambda p:(p["currency"],p["price"] or ""))
             item["price"]=None
@@ -395,6 +464,56 @@ def analyze(req, *, one_off=False):
             item["warnings"]=[w for w in item["warnings"] if not w.startswith(("Conflicto en price ","Conflicto en currency "))]
             item["warnings"].append("Hay precios distintos para este código. Elige el importe correcto.")
     out=dict(rows=list(result.values()),questions=list(dict.fromkeys(questions))[:12],usage=usage)
+    if plan is not None or querying or not req.context:
+        # Classify the source before any other constraints, even on the very first message.
+        def available_model():
+            return model if calls < 3 and time.monotonic() + 22 < deadline else None
+        typed=req.catalogType in query.TYPE_BY_CATALOG
+        entries=context if req.context else out['rows']
+        classes={}
+        if typed:
+            classes=classes_for(context if req.context else raw,available_model() if plan or querying else None)
+            for row in entries:
+                code=code_of(row)
+                if code not in classes:
+                    classes[code]='UNKNOWN'
+                if not req.context:
+                    row['itemType']=classes[code]
+        source=[dict(r,classification=classes.get(code_of(r))) for r in entries] if typed else entries
+        if not req.context and priced:
+            source=[dict(r,hasPromotion=bool(r.get('offer'))) for r in source]
+        notice=''
+        if querying:
+            rule=None
+            try:
+                def planner(task, payload):
+                    fn=available_model()
+                    if not fn:
+                        raise ValueError('No query budget')
+                    return fn(task,payload)
+                rule,notice=query.translate(instruction, source, req.history, planner)
+                if rule is not None:
+                    if rule=={'action':'CLEAR'}:
+                        plan=rule
+                    else:
+                        plan,notice=query.evaluate(rule,source,req.catalogType)
+                elif not notice:
+                    notice=query.CLARIFY
+            except (ValueError,TypeError,OverflowError,AgentDependencyError,AgentModelError,AgentTimeoutError):
+                notice=query.CLARIFY
+            # An unresolved request on upload must not default to importing everything.
+            if not req.context and notice and not plan and not query.help_request(instruction) and (
+                    not isinstance(rule,dict) or rule.get('action')!='COUNT'):
+                plan={'action':'ONLY','codes':[]}
+        if notice and req.context:
+            out['reply']=notice
+            return out
+        selected, explanation = selection(source, req.catalogType, plan, available_model(),
+                                          classes=classes,initial=not req.context)
+        if selected:
+            out['filter'] = selected
+        if notice or explanation:
+            reply = notice or explanation
     if policy:
         out["policy"] = policy
     if reply:

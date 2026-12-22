@@ -97,6 +97,7 @@ class VisibleText(HTMLParser):
         super().__init__()
         self.skip = []
         self.lines = []
+        self.photos = []
         self.locked = False
 
     def handle_starttag(self, tag, attrs):
@@ -107,6 +108,11 @@ class VisibleText(HTMLParser):
             self.skip.append(tag)
         if not self.skip and tag in {"p", "br", "div", "li", "tr", "section", "article", "h1", "h2", "h3", "h4"}:
             self.lines.append("\n")
+        if tag == "img" and not self.skip and len(self.photos) < 500:
+            alt = attrs.get("alt")
+            src = attrs.get("data-src") or attrs.get("src")
+            if alt and len(alt) <= 200 and src and len(src) <= 2048:
+                self.photos.append((alt, src))
 
     def handle_endtag(self, tag):
         if self.skip and tag == self.skip[-1]:
@@ -117,7 +123,7 @@ class VisibleText(HTMLParser):
             self.lines.append(" ".join(data.split()) + " ")
 
 
-def extract_html(data, charset):
+def extract_html(data, charset, photos=None):
     reader = VisibleText()
     reader.feed(data.decode(charset if charset in ("utf-8", "windows-1252", "iso-8859-1") else "utf-8", "replace"))
     reader.close()
@@ -126,6 +132,8 @@ def extract_html(data, charset):
         raise ValueError("No hay contenido público legible. Si requiere iniciar sesión o JavaScript, sube el archivo o pega el texto.")
     if len(text) > MAX_TEXT:
         raise ValueError("Página demasiado larga. Pega solo la sección del catálogo.")
+    if photos is not None:
+        photos.extend(reader.photos)
     return text.encode()
 
 
@@ -134,9 +142,11 @@ def tls():
     return ssl.create_default_context()
 
 
-def public_get(url, remaining, *, allowed=None):
+def public_get(url, remaining, *, allowed=None, validate_url=None):
     for _ in range(4):
         host, parts = public_parts(url)
+        if validate_url is not None and not validate_url(url):
+            raise ValueError("El enlace no es una imagen pública.")
         if allowed and not allowed(host):
             raise ValueError("El recurso está fuera del sitio público.")
         if host == "accounts.google.com":
@@ -182,14 +192,18 @@ def fetch(url, remaining):
     if ext == "html":
         if host == "docs.google.com":
             raise ValueError("La hoja no es pública. Sube el archivo o revisa los permisos.")
+        photos = []
         try:
-            text = extract_html(data, headers.get_content_charset())
+            text = extract_html(data, headers.get_content_charset(), photos)
         except ValueError:
             if b"<script" not in data.lower() or re.search(rb"(?i)type=[\"']?password|verify you are human|just a moment\.\.\.",data):
                 raise
             text=b""
         if re.search(rb"<script\b",data,re.I):
             return "browser",url.encode(),len(data)
+        if photos:
+            section = dict(text=text.decode(), photos=photos, url=url)
+            return "html-photos",json.dumps(section,ensure_ascii=False).encode(),len(data)
         return "txt",text,len(data)
     if not ext:
         raise ValueError("Formato no compatible. Usa una página web, un PDF con texto o una tabla.")

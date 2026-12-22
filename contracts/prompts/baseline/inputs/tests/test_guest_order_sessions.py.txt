@@ -27,6 +27,31 @@ def request_for(code="ROOM_SERVICE", locale="es-MX", enabled=True):
 
 
 class GuestOrderSessionTest(unittest.TestCase):
+    def test_store_order_and_amendment_use_the_requested_catalog_without_kitchen_language(self):
+        url = "https://hotel.example/guest-order#token=opaque"
+        for locale, phrase in (("es-MX", "productos"), ("en-US", "products")):
+            with self.subTest(locale=locale), scripted_runtime([], localize=True):
+                request = request_for("BOUTIQUE", locale)
+                request.availableOfferings[0].name = "Boutique"
+                request.availableOfferings.extend(request_for().availableOfferings)
+                booking = request_for("WELLNESS").availableOfferings[0]
+                booking.guestExperience = "WEB_BOOKING"
+                request.availableOfferings.append(booking)
+                answer = plan_v2_turn(request)
+                self.assertEqual(["OPEN_GUEST_ORDER_SESSION"], [c.toolName for c in answer.toolCalls])
+                self.assertEqual("BOUTIQUE", answer.toolCalls[0].arguments["offeringCode"])
+                for amendment in (False, True):
+                    request.previousToolResults = [ToolResult(toolCallId=uuid4(), toolName="OPEN_GUEST_ORDER_SESSION",
+                        status="SUCCEEDED", result={"offeringCode":"BOUTIQUE", "url":url, "amendment":amendment})]
+                    answer = plan_v2_turn(request)
+                    self.assertFalse(answer.toolCalls)
+                    message = answer.messages[0].text
+                    self.assertEqual(1, message.count(url))
+                    self.assertNotRegex(message.lower(), "cocina|platillos|kitchen|dishes")
+                    if not amendment:
+                        self.assertIn("Boutique", message)
+                        self.assertIn(phrase, message)
+
     def web_amendment(self):
         from tests.test_multilingual_understanding import task_operation
         request = request_for()

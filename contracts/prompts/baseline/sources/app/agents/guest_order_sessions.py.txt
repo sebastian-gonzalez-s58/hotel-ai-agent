@@ -24,7 +24,16 @@ def plan_guest_order_session(request, latest, state, *, selected_code=None, scop
                  and not parsed.username and not parsed.password)
         text = template("guest_order.open", request.guest.preferredLanguage, url=url) if valid else template(
             "guest_order.unavailable", request.guest.preferredLanguage)
-        if valid and data.get("amendment"):
+        if valid and code != "ROOM_SERVICE":
+            english = request.guest.preferredLanguage.lower().startswith("en")
+            if data.get("amendment"):
+                text = (f"*Update your order*\n\nReview your items and send your changes to the team.\n\n{url}"
+                        if english else f"*Actualiza tu pedido*\n\nRevisa tus artículos y envía los cambios al equipo.\n\n{url}")
+            else:
+                title = " ".join(offerings[code].name.split())
+                text = (f"*{title}*\n\nChoose your products and place your order here.\n\n{url}\n\nWe'll let you know when the team confirms it."
+                        if english else f"*{title}*\n\nElige tus productos y envía tu pedido aquí.\n\n{url}\n\nTe avisaremos cuando el equipo lo confirme.")
+        elif valid and data.get("amendment"):
             text = (f"*Update your order*\n\nYour items are saved. Edit your choices and send the changes to the kitchen.\n\n{url}"
                     if request.guest.preferredLanguage.lower().startswith("en") else
                     f"*Actualiza tu pedido*\n\nGuardamos tu selección. Ajusta los artículos o complementos y envía los cambios a cocina.\n\n{url}")
