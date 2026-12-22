@@ -1,8 +1,8 @@
 {
   "version": 1,
-  "baseline_index_sha256": "b9b6e6b5dea0756c7d86bbc91554f9a9a8a1b72bcd39a8836d308e122f0eb98d",
-  "evidence": "docs/guest-pilot-promotion-review.md",
+  "baseline_index_sha256": "586037c94fcce51dfae497c2494f22df23bd1346a6c3f927e9855e930cb7e86c",
+  "evidence": "docs/catalog-spa-promotion-review.md",
   "human_approval": false,
   "reviewer": "Codex implementation review",
-  "reason": "Promote the verified guest pilot features and preserve production order continuity."
+  "reason": "Promote catalog filters, image imports, discounts and distinct shop routing while preserving target order continuity."
 }

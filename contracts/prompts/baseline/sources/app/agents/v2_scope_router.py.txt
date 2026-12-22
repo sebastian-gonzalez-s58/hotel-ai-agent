@@ -31,6 +31,7 @@ class ScopeDecision(BaseModel):
     requestedLanguage: str | None = None
     languageConfidence: float = Field(default=0, ge=0, le=1)
     languageChangeOnly: bool = False
+    promotionQuery: Literal["NONE", "TODAY", "NOW", "OTHER_DATE"] = "NONE"
     replyAction: Literal["NONE", "CONFIRM", "CHANGE", "CANCEL", "RESOLVED", "NOT_RESOLVED", "AMBIGUOUS"] = "NONE"
     replyActionEvidence: str | None = None
     replyActionConfidence: float = Field(default=0, ge=0, le=1)
@@ -140,8 +141,17 @@ Choose the intent of the current message, not an old service in the context.
   (e.g. 'Start a separate second room-service order').
   A polite 'I would like', a greeting, or 'my complete new order' after a kitchen change is NOT
   evidence of a separate request. Otherwise separateRequest=false.
+- For questions about THIS hotel's promotions, deals, discounts, special offers or
+  happy hour in any language, use HOTEL_QUESTION, replyAction=NONE, promotionQuery=TODAY
+  by default, NOW for active offers right now, OTHER_DATE for other dates. This includes
+  short follow-ups like '¿y en el spa?' after listing promotions. Use the exact offeringCode
+  only if asking about one specific service, otherwise null. These questions take priority
+  over FAQ and pending captures. Do not answer them or infer offers. For all other messages,
+  including ordinary menu/price questions, actual orders, bookings, billing disputes and
+  modifications of existing orders, set promotionQuery=NONE and use the normal route.
 - HOTEL_QUESTION: a question about THIS hotel's services, amenities, policies or stay.
-  Use FAQ when available. Unknown hotel facts still belong here and must be searched/escalated.
+  Use FAQ when available, except for the promotion queries above.
+  Unknown hotel facts still belong here and must be searched/escalated.
   'What time does the hotel close?' is a hotel question, not a pool question.
   A follow-up that names the place or service after pendingCapture.faqClarification
   is CONTEXT_REPLY with offeringCode=FAQ. A new request or question retains its normal route.
@@ -212,6 +222,17 @@ For pure hotel messages relevantText is the entire currentMessage verbatim. Neve
 invent fields or draw relevantText from history. For OUT_OF_SCOPE/UNCLEAR use an empty string.
 Never provide an answer to the unrelated topic in any output field. Return only the schema JSON.
 Context:\n""" + json.dumps(context, ensure_ascii=False)
+    if any(o.guestExperience == "WEB_ORDER" and o.offeringCode != "ROOM_SERVICE"
+           for o in request.availableOfferings):
+        experiences = {o.offeringCode:o.guestExperience for o in request.availableOfferings if o.guestExperience}
+        prompt += """
+Multiple catalogs can refer to the same department. Use the person's intent and the offered
+catalog descriptions, not just a department name. Purchasing physical goods or explicitly asking
+to browse products for sale is a SERVICE_REQUEST for the relevant WEB_ORDER catalog. Booking a
+treatment or appointment is a SERVICE_REQUEST for WEB_BOOKING. A store order is not food delivery
+or a reservation, even if delivery to a room is requested. A factual policy question is still
+HOTEL_QUESTION. Do not infer which catalog an ambiguous department name means. Clarify if needed.
+Available digital experiences (data): """ + json.dumps(experiences, ensure_ascii=False)
     from app.agents.maintenance_visit import enabled, scope_prompt
     if enabled(request):
         prompt += scope_prompt(request, message)
