@@ -23,6 +23,7 @@ from app.agents.social_opening import classify_social_opening
 from app.agents.pending_service_cancellation import plan_pending_cancellation
 from app.agents.guest_order_sessions import plan_guest_order_session
 from app.agents.guest_booking_sessions import plan_guest_booking_session
+from app.agents.guest_promotions import promotion_message
 from app.agents.schema_validation import satisfies_schema
 from app.agents.spa_turns import plan_spa_turn, preserve_spa_state, started_spa_summary, validate_spa_call
 from app.prompts.v2_turn import build_v2_turn_prompt
@@ -138,6 +139,7 @@ def _plan_v2_turn(request: AgentTurnRequest) -> AgentTurnResponse:
             request = _with_catalog_selection(request, pending_selection, code)
             latest = _latest_inbound_message(request)
     scope = None
+    answering_promotions = False
     scope_usage = None
     opening_usage = None
     if (request.trigger.type == "INBOUND_MESSAGE" and not request.previousToolResults
@@ -160,7 +162,13 @@ def _plan_v2_turn(request: AgentTurnRequest) -> AgentTurnResponse:
         question = plan_question(request, latest, scope)
         visit = maintenance_visit.reply(request, latest, scope)
         cancellation = plan_pending_cancellation(request, latest, _latest_capture_state(request), scope)
-        if cancellation is not None:
+        answering_promotions = scope.kind == "HOTEL_QUESTION" and scope.promotionQuery != "NONE"
+        if answering_promotions:
+            response = _deterministic_turn_response(
+                request, started_at, disposition="RESPONSE_READY",
+                messages=[promotion_message(request, scope)], updated_summary=request.conversation.summary,
+            )
+        elif cancellation is not None:
             response = _deterministic_turn_response(request, started_at, **cancellation)
         elif question is not None:
             response = _deterministic_turn_response(request, started_at, **question)
@@ -248,7 +256,8 @@ def _plan_v2_turn(request: AgentTurnRequest) -> AgentTurnResponse:
     response.languageDecision = language_decision
     if language_enabled(request):
         response.detectedLanguage = language_decision.locale if language_decision else None
-        if not (_is_verified_faq_response(request, response)
+        native_promotions = answering_promotions and request.guest.preferredLanguage.lower().split("-")[0] in {"es", "en"}
+        if not (native_promotions or _is_verified_faq_response(request, response)
                 or _is_verified_room_confirmation(request, response)):
             response = localize_response(request, response, started_at)
     return _bind_room_confirmation(request, response, new_draft=bool(
