@@ -112,19 +112,22 @@ _SERVICE_END = re.compile(
     r'rental|hire|session|tasting|reservation|treatment|consultation|guided visit|cours)$')
 _INFO = re.compile(
     r'\b(?:cupon|voucher|gift card|tarjeta de regalo|politicas?|condiciones|cancellation|'
+    r'carte cadeau|bon cadeau|vale presente|cartao presente|gutschein|'
+    r'codigo (?:de )?(?:acesso|acceso|canje)|access code|redemption code|code d acces|'
     r'polic(?:y|ies)|rules|informacion general|horarios?|schedule|punto de encuentro|'
     r'pickup point|terms|membership plans|consulta terminos|precio de referencia)\b')
 _MARKETING = re.compile(r'\b(?:descuento|discount|promocion|promocao|oferta|promotion|promo|2x1)\b')
 _REVIEW = re.compile(
     r'\b(?:sin reserva|no se reserva|informacion(?: general)? (?:solamente|sobre)|information only|'
-    r'consultar? (?:contenido|condiciones)|terms unclear|somente informacoes|sans reservation|'
+    r'consultar? (?:(?:las?|los?|el) )?(?:contenido|condiciones|niveles|requisitos|detalles)|'
+    r'terms unclear|somente informacoes|sans reservation|'
     r'closed until|temporarily closed|cerrado hasta|cerrado temporalmente)\b')
 _SALE = re.compile(
     r'\b(?:a la venta|venta (?:al publico|unitaria|individual|en|por)|para llevar|a emporter|'
     r'for sale|sold (?:individually|in)|take home|buy (?:one|a|at)|en vente|venda (?:na|por))\b')
 _APPOINTMENT = re.compile(
     r'\b(?:reserva (?:un|una|tu|por|con|anticipada)|reservar|por turno|por cita|'
-    r'book (?:a|your|the)|by (?:appointment|reservation)|reserve (?:your|a|un|um|uma)|'
+    r'book (?:a|your|the)|by (?:appointment|reservation)|reservations? for|reserve (?:your|a|un|um|uma)|'
     r'sur rendez vous|sur reservation|su prenotazione|appointment|private session)\b')
 
 
@@ -171,6 +174,9 @@ def evidence(row, *, duration_option=False):
     if physical and activity:
         if _SERVICE_HEAD.search(name) and not _PRODUCT_HEAD.search(name):
             physical = False
+        elif _PRODUCT_HEAD.search(name) and re.search(r'\b(?:del|para el|para la|sobre el|of the|for the) \w+$',name):
+            # A physical object depicting an activity is not a booking of that activity.
+            activity = False
         else:
             return 'UNKNOWN'
     # A class can mention supplies to take home. A shipping, preparation or usage

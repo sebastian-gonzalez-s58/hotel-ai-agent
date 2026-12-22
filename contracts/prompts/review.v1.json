@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "baseline_index_sha256": "30f23f82830d8a37b518683db7a16d6e525e136a78f2ef8eb42c7866c84b09e1",
+  "baseline_index_sha256": "db5a8b96d4f9f7ba4b79497551421eda481b3c2bbbcf51517e207f988c043aa9",
   "evidence": "docs/catalog-criteria-review.md",
   "human_approval": false,
   "reviewer": "Codex implementation review",
