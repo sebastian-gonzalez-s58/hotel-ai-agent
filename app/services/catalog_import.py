@@ -11,6 +11,7 @@ import re
 from uuid import UUID
 from pydantic import BaseModel, Field
 from app.services.catalog_files import MAX_ROWS, FIELDS, norm, number, unpack, table
+from app.services.catalog_images import IMAGE_COLUMNS, photo_index
 from app.services.catalog_mapping import Collections, MappingError, TASK, UnrelatedData
 from app.services.catalog_promotions import OFFER_TASK, PRICED, approved_schema, merge_offers, propose
 from app.services.catalog_dialogue import (
@@ -84,6 +85,7 @@ def analyze(req, *, one_off=False):
     deadline=time.monotonic()+(110 if one_off else 58)
     labels=[u.name for u in req.files]
     dynamic={}
+    bases={}
     uploads=list(req.files)
     remaining=MAX_BYTES-sum(len(f.content)//4*3-f.content[-2:].count('=') for f in uploads)
     if remaining<0:
@@ -101,11 +103,16 @@ def analyze(req, *, one_off=False):
             remaining-=max(size,len(json.dumps(sections,ensure_ascii=False).encode()))
             for section in sections:
                 dynamic[len(uploads)]=section
+                bases[len(uploads)]=section.get("url") or url
                 labels.append(origin+" · "+section["title"])
                 uploads.append(Upload(name=labels[-1][:180],content=""))
         else:
             remaining-=size
             labels.append(origin)
+            bases[len(uploads)]=url
+            if ext=="html-photos":
+                dynamic[len(uploads)]=json.loads(base64.b64decode(content))
+                content=""
             uploads.append(Upload(name=f"Enlace {n}.{ext}",content=content))
         if remaining<0:
             raise ValueError("Los documentos superan los 3 MB.")
@@ -129,9 +136,10 @@ def analyze(req, *, one_off=False):
                 document=json.loads(base64.b64decode(upload.content,validate=True).decode("utf-8-sig"),parse_float=str)
                 # Preserve the fast path for unambiguous, flat table exports.
                 flat=document if isinstance(document,list) else [document]
-                aliases={key for choices in FIELDS.values() for key in choices.split("|")}
+                aliases={key for choices in FIELDS.values() for key in choices.split("|")} | set(IMAGE_COLUMNS)
                 if not flat or not all(isinstance(row,dict) and row and all(
                         norm(k) in aliases and (not isinstance(v,(list,dict)) or
+                            norm(k) in IMAGE_COLUMNS or
                             norm(k) in FIELDS['offer'].split('|') and isinstance(v,dict))
                         for k,v in row.items()) for row in flat):
                     documents[idx]=([document],None)
@@ -148,16 +156,18 @@ def analyze(req, *, one_off=False):
             if not data:
                 raise ValueError("No hay tablas visibles")
             for name,rows in data:
-                parsed=table(rows,idx,name)
+                parsed=table(rows,idx,name,base_url=bases.get(idx,""))
                 if parsed is None:
                     key=signature("sheet",rows[0][1])
                     saved=req.approvedMappings.get(key)
                     mapping=saved or next((f["plan"] for f in formats if f["key"]==key),None)
                     if not mapping:
+                        sample=[(n,["[enlace]" if isinstance(v,str) and "://" in v else v for v in cells])
+                                for n,cells in rows[:4]]
                         resp=model('Mapea los encabezados exactos a estos campos: '+','.join(FIELDS)+
-                                   '. Responde {"mapping":{"encabezado":"campo"}}. Omite los desconocidos.',rows[:4])
+                                   '. Responde {"mapping":{"encabezado":"campo"}}. Omite los desconocidos.',sample)
                         mapping={k:v for k,v in resp.get('mapping',{}).items() if k in rows[0][1] and v in FIELDS}
-                    parsed=table(rows,idx,name,mapping)
+                    parsed=table(rows,idx,name,mapping,base_url=bases.get(idx,""))
                     remember(key,"sheet",mapping,bool(saved))
                 if not parsed:
                     raise ValueError("No identifiqué artículos en "+name)
@@ -175,7 +185,7 @@ def analyze(req, *, one_off=False):
             payload=json.dumps(documents[idx][0],sort_keys=True,ensure_ascii=False)
             return (-len(payload),hashlib.sha256(payload.encode()).digest())
         for idx in sorted(documents,key=source_order):
-            collections.add(idx,*documents[idx])
+            collections.add(idx,*documents[idx],base_url=bases.get(idx,""))
         # Number tables by structure rather than data, filenames or first occurrence.
         def identity(tid):
             t=collections.tables[tid]
@@ -225,6 +235,9 @@ def analyze(req, *, one_off=False):
             if len(raw)>MAX_ROWS:
                 raise ValueError("Máximo 500 filas por importación")
 
+    # Keep URLs out of the language model. Only a concrete source row can supply photos.
+    photos = {id(row): row.pop('_photos') for row in raw if '_photos' in row}
+    photos_by_name = {idx: photo_index(section) for idx,section in dynamic.items()}
     policy = {}
     reply = ""
     booking = req.catalogType == 'BOOKABLE_SERVICE'
@@ -352,6 +365,8 @@ def analyze(req, *, one_off=False):
     if len(raw)>MAX_ROWS:
         raise ValueError("Máximo 500 filas")
     result={}
+    images={}
+    conflicts=set()
     offers={}
     extras=[]
     for r in raw:
@@ -395,6 +410,17 @@ def analyze(req, *, one_off=False):
         if status and row['available'] is None:
             row['warnings'].append('Estado desconocido: '+status[:40])
         old=result.get(code)
+        urls=photos.get(id(r))
+        if not urls:
+            label=' '.join(row['name'].casefold().split())
+            matched=photos_by_name.get(r['source']['file'],{}).get(label)
+            if matched:
+                urls=[matched]
+        if urls:
+            if code in images and images[code][0]!=urls[0]:
+                conflicts.add(code)
+            else:
+                images[code]=list(dict.fromkeys(images.get(code,[])+urls))[:8]
         if r['source']['file'] in mapped and (opts or r.get('optionsProvided')):
             row['optionsProvided']=True
         if old:
@@ -420,6 +446,13 @@ def analyze(req, *, one_off=False):
     if len(result)>MAX_ROWS:
         raise ValueError("Máximo 500 artículos")
     for item in result.values():
+        if item['code'] in conflicts:
+            item['warnings'].append("Se encontraron distintas fotos principales. Se conservará la imagen actual.")
+        elif item['code'] in images:
+            urls=images[item['code']]
+            item['imageUrl']=urls[0]
+            if len(urls)>1:
+                item['imageUrls']=urls
         if item['code'] in offers:
             offer = merge_offers(offers[item['code']])
             if offer:
