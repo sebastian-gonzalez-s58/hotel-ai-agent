@@ -1,8 +1,8 @@
 {
   "version": 1,
-  "baseline_index_sha256": "99609be24d83fa4e11c608821ade9486064c6919e57da51c279a24d4114465e8",
-  "evidence": "docs/catalog-promotions-review.md",
+  "baseline_index_sha256": "f3ca22373c184123544a696950844d2fd8f9efac5d5b38f58aa3358def4e188a",
+  "evidence": "docs/catalog-filter-review.md",
   "human_approval": false,
   "reviewer": "Codex implementation review",
-  "reason": "Extract promotion proposals separately from catalog prices and preserve staff review of conditions."
+  "reason": "Distinguish physical goods, food orders and reservations in guest routing and support reversible staff filters in mixed catalog imports."
 }

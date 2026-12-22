@@ -54,9 +54,7 @@ def dialogue(req, notes, context):
     ) if k in req.guide}
     fields = ('code', 'name', 'category', 'variants', 'price', 'currency', 'duration',
               'alcohol', 'available', 'fresh', 'needs', 'missing', 'target', 'choices', 'options',
-              'actual', 'offer')
-    if req.catalogType == 'FAQ':
-        fields += ('description',)
+              'actual', 'offer', 'description', 'itemType', 'classification', 'excluded')
     if req.catalogType == 'BOOKABLE_SERVICE':
         fields += ('schedule', 'weeklyWindows', 'bufferBeforeMinutes', 'bufferAfterMinutes')
     data = {
@@ -69,13 +67,25 @@ def dialogue(req, notes, context):
     }
     if len(json.dumps(data, ensure_ascii=False)) > 60000:
         columns = ['code', 'name', 'price', 'fresh', 'target', 'needs']
+        for key in ('category','duration','classification','excluded','itemType'):
+            if any(row.get(key) for row in context):
+                columns.append(key)
         if any(row.get('schedule') for row in context):
             columns.append('schedule')
         if any(row.get('offer') for row in context):
             columns.append('offer')
+        if any(row.get('description') for row in context):
+            columns.append('description')
         data['columnas'] = columns
-        data['filas'] = [[str(row.get(k) or '')[:55] if k == 'name' else row.get(k)
-                          for k in columns] for row in context]
+        # Keep all codes and preserve as much evidence as the shared prompt budget permits.
+        for width in (120, 48, 20, 0):
+            if not width and 'description' in columns:
+                columns.remove('description')
+            lengths = {'name':55 if width else 26,'category':min(width or 18,45),'description':width}
+            data['filas'] = [[str(row.get(k) or '')[:lengths[k]] if k in lengths else row.get(k)
+                              for k in columns] for row in context]
+            if len(json.dumps(data, ensure_ascii=False,separators=(',',':'))) <= 60000:
+                break
     return data
 
 
