@@ -46,7 +46,7 @@ comunes directamente en cada artículo. No incluyas cambios no solicitados.
 """
 
 
-def dialogue(req, notes, context):
+def dialogue(req, notes, context, *, extracting=False):
     # A directory can contain personal data. Resolve names on the server, not in the model.
     guide = {k: req.guide[k] for k in (
         'type', 'title', 'draft', 'publish', 'operations', 'optional', 'example',
@@ -59,7 +59,7 @@ def dialogue(req, notes, context):
         fields += ('schedule', 'weeklyWindows', 'bufferBeforeMinutes', 'bufferAfterMinutes')
     data = {
         'guia': guide,
-        'instrucciones': req.text,
+        'instrucciones': '' if extracting else req.text,
         'documentos': notes,
         'filas': [{k: row[k] for k in fields if k in row} for row in context],
         'historial': [turn[:600] for turn in req.history[-10:]],

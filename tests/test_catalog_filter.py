@@ -146,29 +146,36 @@ class FilterTests(TestCase):
             self.assertEqual(result["filter"]["uncertainCodes"],["X"])
 
     def test_category_and_price_filter_cannot_edit_the_staging_data(self):
-        self.returns(dict(filter=dict(action="ONLY",codes=["D"],uncertainCodes=["C"]),
-                          rows=[dict(code="K",status="inactivo")],groups=[dict(codes="all",price=7)],
-                          questions=["¿Precio?"],policy={"options":"replace"}))
-        result = self.chat("solo servicios de la categoría experiencias por menos de 400 pesos", mixed())
-        self.assertIn("Fragancia de 100", self.model.call_args.args[0])
-        self.assertNotIn("MISSING-", self.model.call_args.args[0])
-        self.assertEqual(result['filter'], dict(action='ONLY',codes=['D'],uncertainCodes=['C'],classes={}))
+        rows = mixed()
+        rows[1]["price"] = "350"
+        rows[3]["category"] = "Experiencias"
+        self.returns(dict(action="ONLY",where=[["category","eq","Experiencias"],["price","lt",400]]))
+        result = self.chat("solo servicios de la categoría experiencias por menos de 400 pesos", rows)
+        prompt = self.model.call_args.args[0]
+        self.assertIn("Experiencias", prompt)
+        self.assertNotIn("Fragancia de 100", prompt)
+        self.assertNotIn("MISSING-", prompt)
+        self.assertEqual(result['filter'], dict(action='ONLY',codes=['D'],uncertainCodes=['C','U'],
+                         criterionCodes=['C'],classes=dict(B="PRODUCT",D="SERVICE",K="PRODUCT",
+                                                           C="SERVICE",U="UNKNOWN")))
         self.assertFalse(result["rows"] or result["questions"])
         self.assertNotIn("policy",result)
 
     def test_large_selection_filter_can_reference_last_code(self):
         rows = [dict(code="SKU-"+str(i), name="Nombre "+str(i), category="Muebles",
-                     description="Detalles "*100) for i in range(500)]
-        self.returns(dict(filter=dict(action="EXCLUDE",codes=["SKU-499"])))
+                     classification="PRODUCT", description="Detalles "*100) for i in range(500)]
+        rows[-1]["description"] += "madera"
+        self.returns(dict(action="EXCLUDE",where=[["description","contains","madera"]]))
         result = self.chat("omite los de madera",rows,catalog="PRODUCT")
-        self.assertIn("SKU-499", self.model.call_args.args[0])
+        self.assertNotIn("SKU-499", self.model.call_args.args[0])
         self.assertIn("Muebles", self.model.call_args.args[0])
         self.assertEqual(result["filter"]["codes"],["SKU-499"])
 
     def test_invalid_selection_never_applies_a_partial_filter_or_edits(self):
         for bad in (["D","ghost"],["D","MISSING-X"],["D","APPLIED"],["D","BLOCKED"],[],[{}],"D"):
             self.returns(dict(filter=dict(action="EXCLUDE",codes=bad),rows=[dict(code="D",price=5)]))
-            result = self.chat("Quita los más caros",mixed())
+            result = self.chat("Quita los que se llaman Experiencia",mixed())
+            self.assertIn("¿", result["reply"])
             self.assertNotIn("filter", result)
             self.assertFalse(result["rows"])
 
