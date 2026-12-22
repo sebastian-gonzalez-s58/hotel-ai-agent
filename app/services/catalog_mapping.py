@@ -2,7 +2,7 @@
 from dataclasses import dataclass, field
 from decimal import Decimal
 import re
-from app.services.catalog_files import MAX_ROWS, OFFER_FIELDS, bind_offers, money_column, number, norm
+from app.services.catalog_files import FIELDS, MAX_ROWS, OFFER_FIELDS, bind_offers, money_column, number, norm
 
 _PRIVATE = re.compile(r"password|authorization|credential|token|email|phone|cookie|secret|session|api.?key", re.I)
 MAX_RECORDS = 6000
@@ -240,7 +240,7 @@ class Collections:
                 raise MappingError("Hay más de una interpretación para la misma tabla.")
             seen.add(spec["table"])
             fields = self.fields(table,spec,{"name","code","category","description","price","currency",
-                                              "duration","active","available","alcohol",*OFFER_FIELDS,
+                                              "duration","active","available","alcohol","itemType",*OFFER_FIELDS,
                                               "schedule","bufferBeforeMinutes","bufferAfterMinutes"})
             if "name" not in fields:
                 raise MappingError("No se identificó el nombre.")
@@ -257,6 +257,8 @@ class Collections:
                     fields.setdefault("active",col)
                 elif k in {"available","isavailable","disponible","instock","verfugbar"}:
                     fields.setdefault("available",col)
+                elif k in FIELDS['itemType'].split('|'):
+                    fields.setdefault("itemType",col)
             spec["fields"]=bind_offers(table.columns, fields)
             options = spec.get("options") or []
             if not isinstance(options,list) or len(options)>12:
@@ -468,7 +470,7 @@ Ejemplo de formato (las columnas reales pueden ser totalmente distintas):
 Para una categoría en otra tabla puedes añadir "categoryLookup":{"table":"T4","from":"categoryId","to":"id","label":"title"} al mapa principal únicamente si el nombre de la categoría no está disponible en la propia fila ni en su padre.
 Usa active y available solo para estado y disponibilidad global, nunca entrega, visibilidad de imágenes o recomendaciones. Para opciones anidadas sin referencias usa la relación padre sin from ni to. No propongas un vínculo si no existe.
 Usa los IDs y nombres de columnas EXACTOS de la muestra. Un mapa por tabla de artículos principales, sin categorías, imágenes, anuncios, opciones ni recomendaciones como artículos.
-fields puede incluir SOLO name, code, category, description, price, currency, duration (minutos), active, available, alcohol, schedule (texto de horarios semanales), bufferBeforeMinutes, bufferAfterMinutes y estos campos opcionales de promoción: offerPrice (precio final), offerPercent (porcentaje), offerAmount (importe a descontar), offerDiscount (descuento de unidad incierta), offer (oferta), offerType, offerName, offerCurrency, offerStartDate, offerEndDate, offerSchedule, offerDays, offerStartTime, offerEndTime. Para FAQ name=pregunta, description=respuesta.
+fields puede incluir SOLO name, code, itemType (naturaleza del artículo), category, description, price, currency, duration (minutos), active, available, alcohol, schedule (texto de horarios semanales), bufferBeforeMinutes, bufferAfterMinutes y estos campos opcionales de promoción: offerPrice (precio final), offerPercent (porcentaje), offerAmount (importe a descontar), offerDiscount (descuento de unidad incierta), offer (oferta), offerType, offerName, offerCurrency, offerStartDate, offerEndDate, offerSchedule, offerDays, offerStartTime, offerEndTime. Para FAQ name=pregunta, description=respuesta.
 Prefiere el nombre visible, identificador propio estable, descripción completa y precio normal del servicio en el establecimiento. No uses ofertas como precio base.
 Distingue precio original de precio en oferta y solo usa ofertas del MISMO canal que el precio base. No trates una diferencia de precio entre dos secciones como una oferta. La falta de horarios o vigencia de una oferta no requiere una pregunta en este paso.
 En fields usa ../campo para el padre inmediato o la clave plana exacta para un atributo anidado. No hagas cálculos. Mapea la columna de precio original independiente de su escala.

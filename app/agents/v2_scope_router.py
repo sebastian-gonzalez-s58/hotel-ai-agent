@@ -222,6 +222,17 @@ For pure hotel messages relevantText is the entire currentMessage verbatim. Neve
 invent fields or draw relevantText from history. For OUT_OF_SCOPE/UNCLEAR use an empty string.
 Never provide an answer to the unrelated topic in any output field. Return only the schema JSON.
 Context:\n""" + json.dumps(context, ensure_ascii=False)
+    if any(o.guestExperience == "WEB_ORDER" and o.offeringCode != "ROOM_SERVICE"
+           for o in request.availableOfferings):
+        experiences = {o.offeringCode:o.guestExperience for o in request.availableOfferings if o.guestExperience}
+        prompt += """
+Multiple catalogs can refer to the same department. Use the person's intent and the offered
+catalog descriptions, not just a department name. Purchasing physical goods or explicitly asking
+to browse products for sale is a SERVICE_REQUEST for the relevant WEB_ORDER catalog. Booking a
+treatment or appointment is a SERVICE_REQUEST for WEB_BOOKING. A store order is not food delivery
+or a reservation, even if delivery to a room is requested. A factual policy question is still
+HOTEL_QUESTION. Do not infer which catalog an ambiguous department name means. Clarify if needed.
+Available digital experiences (data): """ + json.dumps(experiences, ensure_ascii=False)
     from app.agents.maintenance_visit import enabled, scope_prompt
     if enabled(request):
         prompt += scope_prompt(request, message)

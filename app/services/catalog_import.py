@@ -16,6 +16,7 @@ from app.services.catalog_promotions import OFFER_TASK, PRICED, approved_schema,
 from app.services.catalog_dialogue import (
     BOOKING_FIELDS, BOOKING_TASK, DIALOGUE_TASK, booking_values, code_of, dialogue, expand_groups,
 )
+from app.services.catalog_filter import FILTER_TASK, editable, eligible, selection, simple_filter
 from app.services.openai_client import call_openai_json_result
 
 
@@ -231,13 +232,14 @@ def analyze(req, *, one_off=False):
             if not code_of(row) and not row.get('option'):
                 row['code'] = 'AUTO-' + str(i)
     assign_codes()
-    index = {code_of(r): r for r in req.context}
+    index = {code_of(r): r for r in req.context if editable(r)}
     schedules = {code_of(r): r['schedule'] for r in raw if booking and r.get('schedule')}
-    context = req.context or [r for r in raw if not r.get('option')]
+    context = [r for r in (req.context or raw) if eligible(r)]
     if schedules and req.context:
         context = [dict(r, schedule=schedules[code_of(r)]) if code_of(r) in schedules else r for r in context]
     schedules_only = schedules and not notes and not req.text.strip()
-    if req.text.strip() or notes or schedules:
+    plan = simple_filter(req.text) if req.text.strip() and (req.context or raw or notes) else None
+    if (req.text.strip() and not plan) or notes or schedules:
         result=model(
             'Extrae artículos del texto, o aplica solo los cambios solicitados en instrucciones a las filas existentes. '
             'Devuelve {"rows":[{"code":"...", "name":"...", "category":"...", "description":"...", '
@@ -258,7 +260,7 @@ def analyze(req, *, one_off=False):
             'options "keep" si quiere conservar todos los extras actuales, "merge" si pide actualizar los extras '
             'conservando los ausentes, "replace" si pide explícitamente retirar los ausentes, "review" si pide actualizar '
             'extras sin especificar bajas. Para estas instrucciones globales no repitas las filas. '
-            'Máximo 100 filas generadas por respuesta. ' + DIALOGUE_TASK + (BOOKING_TASK if booking else '') +
+            'Máximo 100 filas generadas por respuesta. ' + DIALOGUE_TASK + FILTER_TASK + (BOOKING_TASK if booking else '') +
             (OFFER_TASK if priced else ''),
             dialogue(req, notes, context))
         if isinstance(result.get('reply'), str):
@@ -266,6 +268,15 @@ def analyze(req, *, one_off=False):
         if result.get('intent') == 'consulta':
             # Never turn an example or an explanation into a patch or a removal policy.
             result = {}
+        if req.text.strip() and not plan and 'filter' in result and result['filter'] is not None:
+            plan = result['filter']
+        if plan is not None:
+            # A selection can never turn into an item edit, publication or a removal policy.
+            if req.context or (context and not notes):
+                result = {'rows':result.get('rows', [])} if schedules else {}
+                schedules_only = bool(schedules)
+            else:
+                result = {'rows':result.get('rows', [])}
         rules = result.get('policy')
         if isinstance(rules, dict):
             policy = {k: True for k in ('existingOnly', 'pricesOnly') if rules.get(k) is True}
@@ -310,7 +321,7 @@ def analyze(req, *, one_off=False):
             else:
                 questions.append('No pude vincular una sugerencia. Revisa el código '+code[:90])
         assign_codes()
-        groups = expand_groups(result, context or raw, questions)
+        groups = expand_groups(result, [r for r in (context or raw) if editable(r)], questions)
         current = {code_of(r) for r in raw}
         # A follow-up may modify only a group, without individual rows in the model response.
         for code in index:
@@ -408,6 +419,13 @@ def analyze(req, *, one_off=False):
             item["warnings"]=[w for w in item["warnings"] if not w.startswith(("Conflicto en price ","Conflicto en currency "))]
             item["warnings"].append("Hay precios distintos para este código. Elige el importe correcto.")
     out=dict(rows=list(result.values()),questions=list(dict.fromkeys(questions))[:12],usage=usage)
+    if plan is not None or not req.context:
+        selected, explanation = selection(context if req.context else raw, req.catalogType, plan,
+                                          model if calls < 3 and time.monotonic() + 22 < deadline else None)
+        if selected:
+            out['filter'] = selected
+        if explanation:
+            reply = explanation
     if policy:
         out["policy"] = policy
     if reply:

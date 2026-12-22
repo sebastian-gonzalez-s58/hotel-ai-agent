@@ -30,6 +30,7 @@ OFFER_FIELDS = {
     "offerEndTime": "horafinoferta|horafinpromocion|offerendtime|promotionendtime",
 }
 FIELDS = {
+    "itemType": "tipo|type|tipodearticulo|tipodeproducto|tipodeelemento|itemtype|producttype|listingtype",
     "code": "codigo|id|sku|clave|code|externalid|codigoproducto",
     "name": "nombre|name|producto|articulo|platillo|servicio|tratamiento|pregunta|question|titulo",
     "category": "categoria|category|familia|grupo|seccion",
@@ -230,6 +231,11 @@ def table(rows, file, sheet, mapping=None):
     choices = {tag:k for k,aliases in FIELDS.items() for tag in aliases.split('|')}
     for i,(_,headers) in enumerate(rows[:10]):
         cols={idx:choices[norm(h)] for idx,h in enumerate(headers) if norm(h) in choices}
+        kinds = [idx for idx,key in cols.items() if key == 'itemType']
+        if len(kinds)>1:
+            # Optional type evidence must not turn a previously valid file into an ambiguous schema.
+            for idx in kinds:
+                del cols[idx]
         if 'name' in cols.values() or {'option','code'}<=set(cols.values()):
             break
     else:
