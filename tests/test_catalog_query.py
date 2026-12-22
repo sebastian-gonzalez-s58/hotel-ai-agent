@@ -20,7 +20,8 @@ class QueryTests(TestCase):
             ('Keep only services under 1.5 hours.', ['Z','J']),
         ]:
             with self.subTest(text=text):
-                plan = q.literal_query(text)
+                plan,question = q.translate(text,rows,[],Mock(side_effect=AssertionError))
+                self.assertFalse(question)
                 self.assertIsNotNone(plan)
                 hit,_ = q.evaluate(plan, rows, 'GENERIC')
                 self.assertEqual(hit['codes'],codes)
@@ -40,6 +41,15 @@ class QueryTests(TestCase):
         self.assertEqual(q.evaluate(rule,rows,'OTHER')[0]['codes'],['A','C'])
         rule['where']=[{'not':['price','gt',21]}]
         self.assertEqual(q.evaluate(rule,rows,'OTHER')[0]['uncertainCodes'],['A','B','D'])
+
+    def test_category_exceptions_resolve_unambiguous_titles_or_codes(self):
+        rows=[dict(code=c,category='Actividades',name=n) for c,n in (
+            ('U1','Ruta de observación'),('U2','Paseo al manglar'),('U3','Clase de pintura'))]
+        for text in ['Deja solo las actividades excepto la de pintura y el paseo.',
+                     'Only the category Actividades except U2 and U3.']:
+            plan,_=q.translate(text,rows,[],Mock(side_effect=AssertionError))
+            self.assertEqual(q.evaluate(plan,rows,'RENTAL_EQUIPMENT')[0]['codes'],['U1'])
+        self.assertIsNone(q.category_exceptions('Solo Actividades excepto Paseo y U9',rows))
 
     def test_promotion_and_variants_present_even_on_excluded_rows(self):
         rows=[dict(code='X',excluded=True,hasPromotion=True,options=[
@@ -79,6 +89,8 @@ class QueryTests(TestCase):
 
     def test_ambiguous_and_followup(self):
         model=Mock(side_effect=AssertionError)
+        self.assertFalse(q.clarify('Solo los cuatro recorridos privados más baratos'))
+        self.assertFalse(q.clarify('Show the five cheapest'))
         self.assertEqual(q.translate('Solo los más baratos',[],[],model),(None,q.PRICE_QUESTION))
         clarified=q.followup('Hasta 300',[q.PRICE_QUESTION])
         self.assertEqual(q.translate(clarified,[],[],model)[0]['where'],[['price','lte','300']])

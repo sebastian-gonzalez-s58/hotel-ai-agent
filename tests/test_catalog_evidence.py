@@ -8,6 +8,13 @@ from app.services.catalog_filter import classes_for, evidence
 
 
 class ItemEvidenceTests(TestCase):
+    def test_information_and_vouchers_are_not_physical_by_default(self):
+        for name in ('Access code','Vale presente','Bon cadeau','Código de canje'):
+            self.assertEqual(evidence(dict(name=name)), 'UNKNOWN')
+        self.assertEqual(evidence(dict(name='Natación',description='Consulta los requisitos')), 'UNKNOWN')
+        self.assertEqual(evidence(dict(name='Dinner',description='Reservations for two')), 'SERVICE')
+        self.assertEqual(evidence(dict(name='Sombrero del tour')), 'PRODUCT')
+
     def test_category_cannot_stand_in_for_item_evidence(self):
         cases = [
             dict(name="Primavera",category="Tienda"),

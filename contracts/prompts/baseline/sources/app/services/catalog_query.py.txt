@@ -230,7 +230,9 @@ def intent(text):
 def clarify(text):
     s=terms(text)
     if re.search(r'\b(?:barat\w*|caros?|economic\w*|cheap|expensive|costos\w*)\b',s) and not re.search(
-            r'\b(?:\d+|un|uno|el|la|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|top|one|two|three)\s+(?:mas |most |least )?(?:barat|car|econ|costos|cheap|expens)',s):
+            r'\b(?:(?:\d+|un|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|one|two|three|four|five|'
+            r'six|seven|eight|nine|ten)\s+(?:\w+ ){0,3}|(?:el|la|the) )(?:mas |most |least )?'
+            r'(?:barat|car|econ|costos|cheap|expens)',s):
         return PRICE_QUESTION
     if re.search(r'\b(?:no sirven|inutiles|feos|innecesarios|sobran|malos|buenos|mejores|peores|convenientes|los que (?:si|no) van)\b',s):
         return CLARIFY
@@ -254,12 +256,12 @@ def translate(text,rows,history,model):
         category=next((r.get('category') for r in rows if r.get('category')),None)
         example='Solo la categoría '+str(category)[:100] if category else 'Solo artículos disponibles'
         return None,f'Escribe «{example}». Después puedes pedir «Quita el filtro» para volver a ver los artículos.'
+    local=by_identifier(text, rows) or category_exceptions(text,rows) or literal_query(text)
+    if local:
+        return local,''
     question=clarify(text)
     if question:
         return None,question
-    local=by_identifier(text, rows) or literal_query(text)
-    if local:
-        return local,''
     result=model(QUERY_TASK,dict(instruccion=text[:12000],historial=[h[:400] for h in history[-4:]],**vocabulary(rows,text)))
     if not isinstance(result,dict):
         return None,CLARIFY
@@ -303,6 +305,37 @@ def by_identifier(text, rows):
         return None
     action='EXCLUDE' if m[1] in ('excluye','quita','omite','exclude','remove') else 'INCLUDE'
     return dict(action=action,where=[['code','eq',codes[0]]])
+
+
+def category_exceptions(text,rows):
+    """Resolve a named category with specific exceptions, only on exact, unambiguous data."""
+    s=fold(text).strip(' .!?¿¡')
+    parts=re.split(r'\s+(?:excepto|salvo|menos|except)\s+',s)
+    if len(parts)!=2:
+        return None
+    header, exclusions=parts
+    prefix=(r'(?:(?:filtra la tabla|filter the table)[.] )?(?:(?:deja|conserva|keep) )?'
+            r'(?:solo|unicamente|only) (?:(?:los|las|the) )?'
+            r'(?:(?:articulos|productos|servicios|opciones|preguntas) de la |de la )?'
+            r'(?:(?:categoria|category) )?')
+    categories={fold(r['category']) for r in rows if r.get('category')}
+    matching=[c for c in categories if c and re.fullmatch(prefix+re.escape(c),header.rstrip(','))]
+    if len(matching)!=1:
+        return None
+    category=matching[0]
+    scope=[r for r in rows if fold(r.get('category',''))==category]
+    conditions=[['category','eq',category]]
+    for term in re.split(r'\s*,\s*| (?:y|and) ',exclusions):
+        term=re.sub(r'^(?:el |la |the )(?:de |del |de la )?', '',term)
+        if not terms(term):
+            return None
+        matches=[code_of(r) for r in scope if fold(code_of(r))==term]
+        if not matches:
+            matches=[code_of(r) for r in scope if ' '+terms(term)+' ' in ' '+terms(r.get('name',''))+' ']
+        if len(matches)!=1:
+            return None
+        conditions.append(['code','ne',matches[0]])
+    return dict(action='ONLY',where=conditions)
 
 
 def literal_query(text):
