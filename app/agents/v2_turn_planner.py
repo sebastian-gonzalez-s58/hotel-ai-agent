@@ -62,6 +62,48 @@ def plan_v2_turn(request: AgentTurnRequest) -> AgentTurnResponse:
         return response
 
 
+def _reconcile_reply_scope(request: AgentTurnRequest, state: dict, scope: ScopeDecision) -> ScopeDecision:
+    """A context reply needs a live target for the service it actually names."""
+    if scope.kind != "CONTEXT_REPLY" or scope.languageChangeOnly:
+        return scope
+    code = scope.offeringCode
+    pending = state.get("pendingOffering")
+    offerings = {o.offeringCode: o for o in request.availableOfferings}
+    targets = {o.offeringCode for o in request.activeOperations if o.pendingConversationTasks}
+    if isinstance(pending, str) and pending in offerings:
+        experience = offerings[pending].guestExperience
+        # The backend only forwards a web capture while its draft is usable.
+        if experience not in {"WEB_ORDER", "WEB_BOOKING"} or state.get("phase") == experience:
+            targets.add(pending)
+    elif not pending and not targets:
+        # Legacy chat forms can have an unanswered field prompt without a summary.
+        # The last outbound prompt must match the field. A menu link is not a prompt.
+        field = _pending_free_text_capture_context(request)
+        if field and field["offering"].guestExperience not in {"WEB_ORDER", "WEB_BOOKING"}:
+            targets.add(field["offering"].offeringCode)
+    if state.get("faqClarification"):
+        targets.add("FAQ")
+    if state.get("roomServiceDraft"):
+        targets.add("ROOM_SERVICE")
+    if state.get("spaDraft"):
+        targets.add("SPA")
+    if scope.visitReply and maintenance_visit.candidates(request):
+        targets.add("MAINTENANCE")
+    if not scope.separateRequest and (code in targets or (code is None and targets)):
+        return scope
+    # Existing orders and recurrences have their own checks against the folio.
+    if scope.existingOrderAction != "NONE" or scope.maintenanceFollowUp != "NONE":
+        return scope
+    # A yes, a cancellation or a visit preference cannot initiate another service.
+    kind = "UNCLEAR"
+    if (code in offerings and scope.replyAction == "NONE" and not scope.visitReply
+            and not scope.selectionAttempted and (scope.hasRequestDetails or scope.separateRequest)):
+        kind = "HOTEL_QUESTION" if code == "FAQ" else "SERVICE_REQUEST"
+    logger.info("Reconciled context reply. turn_id=%s offering=%s routed_as=%s",
+                request.agentTurnId, code, kind)
+    return scope.model_copy(update={"kind": kind})
+
+
 def _plan_v2_turn(request: AgentTurnRequest) -> AgentTurnResponse:
     started_at = time.perf_counter()
     # Bind every helper (including deterministic captures) to the triggering inbound message.
@@ -148,7 +190,9 @@ def _plan_v2_turn(request: AgentTurnRequest) -> AgentTurnResponse:
             and not (not understanding_enabled() and _has_pending_maintenance_resolution_task(request)
                      and _maintenance_resolution_value(latest) is not None)
             and not _is_greeting_turn(request) and _capture_selection(request, latest) is None):
-        scope, scope_usage = classify_hotel_scope(request, latest, _latest_capture_state(request))
+        state = _latest_capture_state(request)
+        scope, scope_usage = classify_hotel_scope(request, latest, state)
+        scope = _reconcile_reply_scope(request, state, scope)
         record_scope_action(latest, scope)
         if language_enabled(request):
             request, language_decision = resolve_language(original_request, latest, scope)
