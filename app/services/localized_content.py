@@ -179,7 +179,7 @@ def _known_text(text, locale, approved):
     for source, translated in approved.items():
         if text.startswith(source + "\n") and re.fullmatch(r"https?://\S+", text[len(source) + 1:]):
             return translated + text[len(source):]
-    # Resolve reviewed templates locally when the only parameters are opaque identity/reference values.
+    # Resolve reviewed templates locally when only opaque names, references or checkout links vary.
     language = locale.split("-")[0]
     for key, variants in REGISTRY["templates"].items():
         target = variants.get(locale, variants.get(language))
@@ -188,9 +188,13 @@ def _known_text(text, locale, approved):
         for source in variants.values():
             parts = list(Formatter().parse(source))
             names = [name for _, name, _, _ in parts if name is not None]
-            if set(names) - {"name", "reference"}:
+            if key in {"guest_order.open", "guest_order.amend"}:
+                pattern = "".join(re.escape(literal) + (r"(https?://\S+)" if name == "url"
+                                  else r"([^\r\n]+)" if name else "") for literal, name, _, _ in parts)
+            elif set(names) - {"name", "reference"}:
                 continue
-            pattern = "".join(re.escape(literal) + ("(.+?)" if name else "") for literal, name, _, _ in parts)
+            else:
+                pattern = "".join(re.escape(literal) + ("(.+?)" if name else "") for literal, name, _, _ in parts)
             matched = re.fullmatch(pattern, text, re.DOTALL)
             if matched:
                 return target.format(**dict(zip(names, matched.groups())))
@@ -253,6 +257,11 @@ def localize_response(request, response, started_at):
     protected = [request.guest.displayName, request.guest.roomNumber or ""]
     protected.extend(request.guest.displayName.split()[:1])
     protected.extend(o.referenceCode for o in request.activeOperations + request.recentOperations)
+    # Keep the configured order heading intact when translating surrounding copy.
+    for title in offering_names.values():
+        name = " ".join(title.split())
+        if any(f"*{name}*" in m.text or f"*{name} · " in m.text for m in result.messages):
+            protected.append(name)
     # Product names and restrictions are source data, not translatable interface copy.
     protected.extend(_captured_values(request, response))
     for tool in request.previousToolResults:
