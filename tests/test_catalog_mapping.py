@@ -10,6 +10,32 @@ from app.services.catalog_mapping import Collections, MappingError
 
 
 class SchemaTests(unittest.TestCase):
+    def test_nested_variants_and_independent_additions_are_bound_to_their_owners(self):
+        for ids in ("aggregates", "agregados", "additions"):
+            tables=Collections()
+            tables.add(0,[{"items":[
+                {"name":"Visit","rate":70,ids:[23],"variants":[{"id":23,"name":"Morning","price":70}]},
+                {"name":"Tour","rate":90,"variants":[{"id":23,"name":"Evening","price":90}]}]},
+                [{"id":23,"name":"Camera","rate":20}]])
+            for incorrect in (False,True):
+                opts=[{"table":"T3","kind":"extra","mode":"total","from":ids,"to":"id",
+                       "fields":{"name":"name","price":"price"}}]
+                if incorrect:
+                    opts.append({"table":"T4","kind":"extra","mode":"total","fields":{"name":"name","price":"rate"}})
+                plan={"maps":[{"table":"T2","fields":{"name":"name","price":"rate"},"options":opts}]}
+                visit,tour=tables.apply(plan)[0]
+                self.assertEqual([("Morning","variant","0"),("Camera","extra","20")],
+                                 [(o["name"],o["kind"],o["extra"]) for o in visit["options"]])
+                self.assertEqual(["Evening"],[o["name"] for o in tour["options"]])
+                self.assertEqual([visit,tour],tables.apply(plan)[0])
+
+    def test_aggregate_metadata_is_not_a_priced_complement(self):
+        tables=Collections()
+        tables.add(0,[[{"label":"Visit","price":75,"aggregates":[8]}],
+                      [{"id":8,"label":"Sales","count":100}]])
+        with self.assertRaisesRegex(MappingError,"sin interpretar"):
+            tables.apply({"maps":[{"table":"T1","fields":{"name":"label","price":"price"}}]})
+
     def test_referenced_addons_are_not_separate_products(self):
         tables=Collections()
         tables.add(0,[{"offers":[{"label":"Excursion","amount":90,"refs":[77]}],

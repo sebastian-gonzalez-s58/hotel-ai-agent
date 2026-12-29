@@ -1,8 +1,8 @@
 {
   "version": 1,
-  "baseline_index_sha256": "586037c94fcce51dfae497c2494f22df23bd1346a6c3f927e9855e930cb7e86c",
-  "evidence": "docs/catalog-spa-promotion-review.md",
+  "baseline_index_sha256": "9f3989505aed18261524ccdc8d530a1995d47d53f30ab37970fabf65ccd79f25",
+  "evidence": "docs/catalog-links-review.md",
   "human_approval": false,
   "reviewer": "Codex implementation review",
-  "reason": "Promote catalog filters, image imports, discounts and distinct shop routing while preserving target order continuity."
+  "reason": "Read public Drive files and Google exports. Classify interactive source failures and check Firefox at build time."
 }

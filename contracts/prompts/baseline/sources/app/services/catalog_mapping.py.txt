@@ -184,7 +184,17 @@ class Collections:
             for link in refs:
                 child=self.tables[link["table"]]
                 words=norm(child.path.split(".")[-1])+norm(link["from"])
-                if not re.search("extra|complement|addon|supplement|topping|adicional|zusatz|garniture",words):
+                # Some sources call a list of separately priced add-ons "aggregates".
+                # Require an actual ID array and matching item columns in the lookup.
+                # An aggregate of sales or other statistics is not a product option.
+                priced_additions = (
+                    norm(link["from"]) in {"agregados","agregadas","aggregates","additions"}
+                    and child.parent != spec["table"]
+                    and all(isinstance(spec["fields"].get(k),str) and
+                            spec["fields"][k] in child.columns for k in ("name","price"))
+                    and spec["fields"]["name"] != spec["fields"]["price"]
+                )
+                if not priced_additions and not re.search("extra|complement|addon|supplement|topping|adicional|zusatz|garniture",words):
                     continue
                 if sum(r["from"]==link["from"] for r in refs)!=1:
                     raise MappingError("Hay varias relaciones posibles para los complementos.")
@@ -216,6 +226,13 @@ class Collections:
                 fields=option.get("fields")
                 if not isinstance(fields,dict):
                     raise MappingError("Faltan las columnas de una opción.")
+                # A nested option already belongs to a single record. Joining by
+                # IDs suggested for an independent table would mix different items.
+                if table.parent == spec["table"]:
+                    option.pop("from", None)
+                    option.pop("to", None)
+                    if norm(table.path.split(".")[-1]) in {"variants","variations","variantes","variaciones"}:
+                        option["kind"] = "variant"
                 for col in sorted(table.columns):
                     if norm(col) in {"active","isactive","activo","activa","enabled","isenabled","actif","aktiv"}:
                         fields["active"]=col
