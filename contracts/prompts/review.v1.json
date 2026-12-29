@@ -1,8 +1,8 @@
 {
   "version": 1,
-  "baseline_index_sha256": "db5a8b96d4f9f7ba4b79497551421eda481b3c2bbbcf51517e207f988c043aa9",
-  "evidence": "docs/catalog-criteria-review.md",
+  "baseline_index_sha256": "f9ede665720241eb4b563a9a5782f951f496a27432c14f6ef3a910d443d0627c",
+  "evidence": "docs/catalog-links-review.md",
   "human_approval": false,
   "reviewer": "Codex implementation review",
-  "reason": "Validate mixed-source type evidence and evaluate read-only staff predicates on the full eligible catalog before review."
+  "reason": "Read public Drive files and Google exports. Classify interactive source failures and check Firefox at build time."
 }

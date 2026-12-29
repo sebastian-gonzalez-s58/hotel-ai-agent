@@ -1,7 +1,9 @@
 """Single-use catalog reader. No user session, browser network or app credentials."""
 import json
+import os
 import re
 import sys
+import tempfile
 import time
 from pathlib import Path
 from urllib.parse import urlsplit, urldefrag
@@ -18,6 +20,15 @@ def allowed_host(origin, host):
             or (origin.endswith("."+host) and "." in host))
 
 
+UNAVAILABLE = ("El navegador del importador no está disponible. "
+               "Sube el archivo directamente o avisa a soporte.")
+PAGE_FAILED = ("La página no se pudo cargar en el navegador. "
+               "Comprueba que abra sin iniciar sesión o sube el archivo.")
+PAGE_TIMEOUT = "La página tardó demasiado en abrir. Prueba una sección o sube el archivo."
+ACCESS_REQUIRED = ("El sitio pide autorización. Usa un enlace que se pueda abrir "
+                   "sin iniciar sesión o sube el archivo.")
+
+
 class Reader:
     def __init__(self, url, debug=False):
         self.host = public_parts(url)[0]
@@ -26,6 +37,8 @@ class Reader:
         self.budget = 12*1024*1024
         self.left = 110
         self.responses = {}
+        self.document_error = None
+        self.ready = False
         self.debug = debug
 
     def allowed(self, host):
@@ -73,11 +86,32 @@ class Reader:
                     self.responses[request.url]=data
             return route.fulfill(status=200,headers=output,body=data)
         except Exception as exc:
+            # A failed script, stylesheet or analytics request must not hide a usable menu.
+            if kind == "document" and request.url == urldefrag(self.url).url:
+                if isinstance(exc, ValueError) and re.search(r"HTTP (401|403)\b", str(exc)):
+                    self.document_error = ACCESS_REQUIRED
+                elif isinstance(exc, TimeoutError):
+                    self.document_error = PAGE_TIMEOUT
             if self.debug:
                 print(kind,"blocked",type(exc).__name__,file=sys.stderr)
             return route.abort()
 
-    def read(self):
+    def read(self, *, check=False):
+        try:
+            return self._read(check)
+        except Exception as exc:
+            # Browser exceptions can include signed URLs, cookies or parts of the page.
+            if not self.ready:
+                raise ValueError(UNAVAILABLE) from None
+            if self.document_error:
+                raise ValueError(self.document_error) from None
+            if isinstance(exc, ValueError):
+                raise
+            if type(exc).__name__ == "TimeoutError":
+                raise ValueError(PAGE_TIMEOUT) from None
+            raise ValueError(PAGE_FAILED) from None
+
+    def _read(self, check):
         from playwright.sync_api import sync_playwright
         with sync_playwright() as pw:
             browser=pw.firefox.launch(headless=True,timeout=10000,
@@ -98,11 +132,17 @@ class Reader:
                 ctx.on("page",lambda other:other.close() if other!=page else None)
                 page.set_default_timeout(12000)
                 page.on("dialog",lambda dlg:dlg.dismiss())
+                if check:
+                    if page.evaluate("() => 6 * 7") != 42:
+                        raise RuntimeError("Browser startup check failed")
+                    return
+                self.ready = True
                 return self.visit(page)
             finally:
                 browser.close()
 
     def navigate(self,page,url):
+        self.document_error = None
         parts=urlsplit(url)
         self.url=parts._replace(path=parts.path or "/",netloc=parts.hostname).geturl()
         self.responses={}
@@ -131,8 +171,11 @@ class Reader:
 
     def section(self,page,title):
         text=page.locator("body").evaluate("el=>el.innerText.slice(0,45001)").strip()
-        if (len(text)<12 or len(text)>MAX_TEXT or page.locator('input[type=password]').count()
-                or re.search(r"enable javascript|verify you are human|just a moment\.\.\.",text,re.I)):
+        if page.locator('input[type=password]').count():
+            raise ValueError(ACCESS_REQUIRED)
+        if re.search(r"verify you are human|just a moment\.\.\.",text,re.I):
+            raise ValueError("La página exige una verificación manual. Sube el archivo directamente.")
+        if len(text)<12 or len(text)>MAX_TEXT or re.search(r"enable javascript",text,re.I):
             raise ValueError("No se pudo leer "+title+". Sube el archivo de esa secci\u00f3n.")
         embedded = page.locator('script[type="application/ld+json"],script[type="application/json"]').evaluate_all(
             "nodes=>nodes.slice(0,12).map(n=>n.textContent).filter(s=>s && s.length<=250000)")
@@ -144,7 +187,18 @@ class Reader:
                 continue
             if isinstance(value,(dict,list)) and value:
                 documents.append(value)
-        return {"title":title,"text":text,"documents":documents}
+        # Read only the references. Network requests for images stay blocked in Playwright.
+        photos = page.locator("img").evaluate_all("""nodes => nodes.slice(0,500).flatMap(img => {
+            const src = img.dataset.src || img.getAttribute('src');
+            if (!src || src.length > 2048 || src.startsWith('data:')) return [];
+            const card = img.closest('article,li,[itemtype*="Product"]');
+            const heads = card?.querySelectorAll('h1,h2,h3,h4,[itemprop=name]');
+            const heading = card?.querySelectorAll('img').length === 1 && heads?.length === 1
+                ? heads[0].innerText : '';
+            const label = heading || img.alt;
+            return label && label.length <= 200 ? [[label,src]] : [];
+        })""")
+        return {"title":title,"text":text,"documents":documents,"url":self.url,"photos":photos}
 
     def visit(self,page):
         self.navigate(page,self.url)
@@ -172,6 +226,12 @@ class Reader:
 
 
 if __name__=="__main__":
+    if sys.argv[1:] == ["--check"]:
+        # Run as the same low-privilege account and with the same isolated HOME as a job.
+        with tempfile.TemporaryDirectory(prefix="catalog-check-") as home:
+            os.environ["HOME"] = home
+            Reader("https://check.example/").read(check=True)
+        sys.exit(0)
     try:
         data=json.dumps(Reader(json.load(sys.stdin)["url"]).read(),ensure_ascii=False).encode()
         if len(data)>3*1024*1024:
@@ -180,4 +240,4 @@ if __name__=="__main__":
     except ValueError as exc:
         print(json.dumps({"error":str(exc)[:200]}))
     except Exception:
-        print(json.dumps({"error":"No se pudo abrir la página interactiva. Prueba el enlace directo de una sección."}))
+        print(json.dumps({"error":PAGE_FAILED}))

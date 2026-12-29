@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 import re
 from app.services.catalog_files import FIELDS, MAX_ROWS, OFFER_FIELDS, bind_offers, money_column, number, norm
+from app.services.catalog_images import item_photos
 
 _PRIVATE = re.compile(r"password|authorization|credential|token|email|phone|cookie|secret|session|api.?key", re.I)
 MAX_RECORDS = 6000
@@ -21,6 +22,7 @@ class Record:
     values: dict
     parent: object = None
     offer_windows: object = None
+    photos: list = field(default_factory=list)
 
 
 @dataclass
@@ -71,16 +73,17 @@ class Collections:
         self.count = 0
         self.text = {}
 
-    def add(self, source, documents, text=None):
+    def add(self, source, documents, text=None, *, base_url=""):
         if text is not None:
             self.text[source] = " ".join(text.casefold().split())
         for document in documents:
-            self._add(source, document if isinstance(document,list) else [document], "$", "", None, 0)
+            self._add(source, document if isinstance(document,list) else [document], "$", "", None, 0, base_url)
 
-    def _add(self, source, items, path, parent_table, parent, depth):
+    def _add(self, source, items, path, parent_table, parent, depth, base_url):
         if depth>10:
             raise MappingError("Demasiados niveles en el catálogo.")
-        rows = [_flatten(item) for item in items if isinstance(item,dict)]
+        objects = [item for item in items if isinstance(item,dict)]
+        rows = [_flatten(item) for item in objects]
         if not rows:
             return
         self.count += len(rows)
@@ -101,8 +104,8 @@ class Collections:
             table_id = "T"+str(len(self.tables)+1)
             table = self.tables[table_id] = Table(path,parent_table)
         table.columns.update(keys)
-        for values,children in rows:
-            row = Record(values,parent)
+        for obj,(values,children) in zip(objects,rows):
+            row = Record(values,parent,photos=item_photos(obj, base_url))
             table.parts.setdefault(source,[]).append(row)
             for name,children_rows in children.items():
                 if norm(name) in ('offerwindows','promotionwindows','promowindows'):
@@ -110,7 +113,7 @@ class Collections:
                     # separate product collection or references to add-ons.
                     row.offer_windows = children_rows
                     continue
-                self._add(source,children_rows,path+"."+name,table_id,row,depth+1)
+                self._add(source,children_rows,path+"."+name,table_id,row,depth+1,base_url)
 
     def references(self,tid):
         """Discover array-to-key joins by matching values only within the same source."""
@@ -390,6 +393,8 @@ def project(record,fields,links,src):
         raise MappingError("Un artículo tiene datos incompletos o no escalares.")
     if record.offer_windows is not None:
         row['offerWindows'] = record.offer_windows
+    if record.photos:
+        row['_photos'] = record.photos
     if type(row.get("code")) is int:
         row["code"]="I"+str(row["code"])
     if "currency" in row:

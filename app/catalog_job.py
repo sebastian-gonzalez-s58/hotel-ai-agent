@@ -6,10 +6,28 @@ import httpx
 from pydantic import ValidationError
 
 from app.core.config import settings
+from app.services import catalog_browser
+from app.services.catalog_urls import GOOGLE_ACCESS, GOOGLE_PREVIEW
 from app.services.catalog_import import ImportRequest, analyze
 
 
-def run(ticket: UUID) -> None:
+def outcome(result):
+    """Describe the result without logging a URL, user text or document content."""
+    error = result.get("error")
+    if not error:
+        return "analyzed"
+    for text, tag in ((catalog_browser.UNAVAILABLE, "browser_unavailable"),
+                      (catalog_browser.PAGE_FAILED, "page_failed"),
+                      (catalog_browser.PAGE_TIMEOUT, "page_timeout"),
+                      (catalog_browser.ACCESS_REQUIRED, "access_required"),
+                      (GOOGLE_ACCESS, "access_required"),
+                      (GOOGLE_PREVIEW, "google_preview")):
+        if text in error:
+            return tag
+    return "source_error"
+
+
+def run(ticket: UUID) -> str:
     base = (settings.chatbotinn_api_base_url or "").rstrip("/")
     if not settings.is_chatbotinn_api_configured or not base.startswith("https://"):
         raise RuntimeError("Missing secure callback configuration")
@@ -37,12 +55,13 @@ def run(ticket: UUID) -> None:
             except httpx.TransportError:
                 if attempt:
                     raise
+        return outcome(result)
 
 
 if __name__ == "__main__":
     try:
-        run(UUID(sys.argv[1]))
+        status = run(UUID(sys.argv[1]))
     except Exception as error:
         print(f"Catalog job failed ({type(error).__name__})", file=sys.stderr)
         sys.exit(1)
-    print("Catalog job delivered")
+    print(f"Catalog job delivered ({status})")

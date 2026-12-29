@@ -9,6 +9,7 @@ import unicodedata
 import zipfile
 from decimal import Decimal, InvalidOperation
 from xml.etree import ElementTree as ET
+from app.services.catalog_images import item_photos
 
 MAX_ROWS = 500
 # Keep sale data separate from the catalog price. A percentage, an amount
@@ -227,7 +228,7 @@ def number(value):
     return str(n)
 
 
-def table(rows, file, sheet, mapping=None):
+def table(rows, file, sheet, mapping=None, *, base_url=""):
     choices = {tag:k for k,aliases in FIELDS.items() for tag in aliases.split('|')}
     for i,(_,headers) in enumerate(rows[:10]):
         cols={idx:choices[norm(h)] for idx,h in enumerate(headers) if norm(h) in choices}
@@ -260,6 +261,9 @@ def table(rows, file, sheet, mapping=None):
               if idx<len(values) and values[idx] is not None and str(values[idx]).strip()}
         if not item:
             continue
+        photos = item_photos(dict(zip(headers, values)), base_url)
+        if photos:
+            item["_photos"] = photos
         if 'currency' not in item and 'price' in cols.values():
             h=str(headers[next(k for k,v in cols.items() if v=='price')]).upper()
             if 'MX' in h:
