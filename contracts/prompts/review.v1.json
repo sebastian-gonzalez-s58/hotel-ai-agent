@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "baseline_index_sha256": "f9ede665720241eb4b563a9a5782f951f496a27432c14f6ef3a910d443d0627c",
+  "baseline_index_sha256": "90cf6b8b00f40d8954f408ea51328c6b433ab31fc591f4a47ee79b756aa55425",
   "evidence": "docs/catalog-links-review.md",
   "human_approval": false,
   "reviewer": "Codex implementation review",

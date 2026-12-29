@@ -377,7 +377,7 @@
     "sources/app/services/catalog_filter.py.txt": "b57a337c731878f4ef95b3f45bbd981525e6b8441bb8ba32797198b515119555",
     "sources/app/services/catalog_images.py.txt": "a3e7e8c78389e3d2c08640ef3d1188e370f7d7d4d9812476472332ac491bd028",
     "sources/app/services/catalog_import.py.txt": "c60a712b0de70deb3164d98cc62c517c83475d47413b7b353783ded836f17203",
-    "sources/app/services/catalog_mapping.py.txt": "2942f165e88a35332f29cbf474436e07521edbaf8feaaf13efb77ff5f53e0675",
+    "sources/app/services/catalog_mapping.py.txt": "28d96a5dcc9d853b40269c83d380d3936db133ae9707a25481c514deb9e809b3",
     "sources/app/services/catalog_orders.py.txt": "e79457585266cc20cf2f59ca129ae40f717e719761ae3cbabbfac011c76398e0",
     "sources/app/services/catalog_promotions.py.txt": "ff5880b55564ef9a997c34fb62dc0f7ce1d6834b69e69d61d9c5f99f5c91040f",
     "sources/app/services/catalog_query.py.txt": "a776a395db908ff3550acd908cfdce46a12f091c70945ff7e2c7b39ee847c4ca",
