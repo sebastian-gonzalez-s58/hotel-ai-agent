@@ -1,8 +1,8 @@
 {
   "version": 1,
-  "baseline_index_sha256": "90cf6b8b00f40d8954f408ea51328c6b433ab31fc591f4a47ee79b756aa55425",
-  "evidence": "docs/catalog-links-review.md",
+  "baseline_index_sha256": "70c36b7a1b68387c7ac9e254816062c847c236e7a978b20cd19ebc293ab150b5",
+  "evidence": "docs/service-transition-review.md",
   "human_approval": false,
   "reviewer": "Codex implementation review",
-  "reason": "Read public Drive files and Google exports. Classify interactive source failures and check Firefox at build time."
+  "reason": "Route replies to a matching pending service or handle explicit new requests independently."
 }

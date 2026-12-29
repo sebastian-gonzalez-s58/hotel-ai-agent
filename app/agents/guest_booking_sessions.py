@@ -37,12 +37,15 @@ def plan_guest_booking_session(request, latest, state, *, selected_code=None, sc
         code = scope.offeringCode
     elif scope and scope.kind == "CONTEXT_REPLY" and not request.conversation.focusedConversationTaskId:
         code = state.get("pendingOffering") if state.get("phase") == "WEB_BOOKING" else None
+        if scope.offeringCode not in (None, code):
+            return None
         if any(o.offeringCode == code and o.pendingConversationTasks and not any(t.context.get("guestExperience") == "WEB_BOOKING" for t in o.pendingConversationTasks) for o in request.activeOperations):
             return None
     if scope and scope.kind in {"SERVICE_REQUEST", "CONTEXT_REPLY"}:
         candidates = [(operation, task) for operation in request.activeOperations
                       for task in operation.pendingConversationTasks
                       if task.taskType == "SPA_RESERVATION_CHANGE_DETAILS"
+                      and scope.offeringCode in (None, operation.offeringCode)
                       and task.context.get("guestExperience") == "WEB_BOOKING"
                       and (operation.offeringCode == code or scope.kind == "CONTEXT_REPLY"
                            and task.conversationTaskId == request.conversation.focusedConversationTaskId)]
