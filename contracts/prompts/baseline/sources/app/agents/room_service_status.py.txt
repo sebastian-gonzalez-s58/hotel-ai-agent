@@ -45,8 +45,12 @@ def status_message(request, operation, action, *, button=False):
                 if es else 'I cannot identify which order you want to change or cancel. I made no changes. Please provide its reference.')
         ids = []
     else:
-        label = folios.header(operation.referenceCode, es) + (
-            '*Servicio a la habitación*\n\nTu pedido' if es else '*Room service*\n\nYour order')
+        title = next((" ".join(o.name.split()) for o in request.availableOfferings
+                      if o.offeringCode == operation.offeringCode), "")
+        label = folios.header(operation.referenceCode, es)
+        if title:
+            label += f"*{title}*\n\n"
+        label += 'Tu pedido' if es else 'Your order'
         terminal = operation.lifecycle in {'COMPLETED', 'CANCELLED', 'FAILED'}
         if operation.lifecycle == 'COMPLETED' and operation.detailedStatus == 'DELIVERED':
             text = (f'{label} ya fue entregado, por lo que no es posible {verb}.' if es else
