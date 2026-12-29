@@ -99,7 +99,10 @@ def analyze(req, *, one_off=False):
         if ext=="browser":
             if not one_off and os.getenv("CATALOG_BROWSER_JOB_ONLY") == "true":
                 raise ValueError("El navegador requiere un trabajo temporal. Revisa la configuración del importador.")
-            sections=render_source(base64.b64decode(content).decode(),deadline-time.monotonic())
+            try:
+                sections=render_source(base64.b64decode(content).decode(),deadline-time.monotonic())
+            except ValueError as exc:
+                raise ValueError(f"Enlace {n}: {exc}") from None
             remaining-=max(size,len(json.dumps(sections,ensure_ascii=False).encode()))
             for section in sections:
                 dynamic[len(uploads)]=section
