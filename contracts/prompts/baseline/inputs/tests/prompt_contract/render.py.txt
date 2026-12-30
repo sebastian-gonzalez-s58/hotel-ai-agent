@@ -154,6 +154,28 @@ def effective_prompts():
             else:
                 raise AssertionError("FAQ verification probe did not reach model")
 
+        from app.services.knowledge_answers import answer_knowledge
+
+        def document_reply(prompt, **kwargs):
+            if kwargs["purpose"] == "V2_KNOWLEDGE_VERIFICATION":
+                return stop("boundary/V2_KNOWLEDGE_VERIFICATION")(prompt, **kwargs)
+            record("boundary/V2_KNOWLEDGE_RETRIEVAL", prompt, kwargs)
+            return OpenAiJsonResult({"status": "ANSWERABLE", "confidence": 1.0, "subjectEvidence": "pool",
+                "citations": [{"source": 1, "quote": "The pool closes at 22:00."}],
+                "answer": "The pool closes at 22:00. Can I help further?"}, OpenAiTokenUsage(), "synthetic")
+
+        document_search = {"query": "When does the pool close?", "retrievalMode": "RAG_V1",
+            "matches": [], "candidateSetComplete": True, "documents": [{
+                **{k: str(uuid5(NAMESPACE_URL, k)) for k in ("id", "versionId", "documentId")},
+                "page": 1, "text": "The pool closes at 22:00.", "title": "Schedule", "language": "en"}]}
+        with patch.object(faq_grounding, "call_openai_json_result", side_effect=document_reply):
+            try:
+                answer_knowledge(document_search, "en")
+            except Captured:
+                pass
+            else:
+                raise AssertionError("Document QA probe did not reach independent verification")
+
         for task in AgentTaskType:
             payload = AgentTaskRequest(taskType=task, taskId="synthetic-prompt-probe", latestMessage="Two teas, please",
                 context={"language": "en-US"}, offeringCode="ROOM_SERVICE",
