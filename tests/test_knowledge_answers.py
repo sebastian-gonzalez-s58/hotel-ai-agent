@@ -39,7 +39,8 @@ def proposal(**changes):
 
 
 def verified(**changes):
-    return result(verification(**{"conflictingSources": [], **changes}))
+    return result(verification(**{"conflictingSources": [], "unitBasis": "NOT_REQUESTED",
+                                  "basisQuote": None, **changes}))
 
 
 def workshop_search():
@@ -66,6 +67,58 @@ def workshop_answer(**changes):
 
 @patch("app.services.faq_grounding.call_openai_json_result")
 class KnowledgeTests(unittest.TestCase):
+    def test_followup_unit_needs_exact_evidence_or_visible_disclosure(self, model):
+        search = workshop_search()
+        search["query"] = "¿Cuánto cuesta por persona en grupo?"
+        previous = "¿Cuánto dura la clase de cerámica?"
+        caveat = "La tarifa no indica si es por persona"
+        bare = "La clase en grupo figura a 25 EUR"
+        def reply(text):
+            return workshop_answer(answer=text + ". ¿Necesitas algo más?", subjectEvidence="cerámica",
+                                   citations=[{"source": 2, "lines": [1]}])
+        corrected = bare + ". " + caveat
+        model.side_effect = [reply(bare), verified(), reply(corrected),
+                             verified(unitBasis="UNSPECIFIED_DISCLOSED", basisQuote=caveat)]
+        response = answer_knowledge(search, "es", previous)
+        self.assertIn(corrected, response["answer"])
+        self.assertEqual(model.call_count, 4)
+        for basis, quote in [("EXPLICIT", "Privada 120 EUR"), ("EXPLICIT", "25"),
+                             ("UNSPECIFIED_DISCLOSED", caveat), ("UNSUPPORTED", None)]:
+            with self.subTest(basis=basis, quote=quote):
+                model.side_effect = [reply(bare), verified(unitBasis=basis, basisQuote=quote)] * 2
+                self.assertFalse(answer_knowledge(search, "es", previous)["answer"])
+
+    def test_printed_unit_is_retained_and_nonfinancial_limits_are_unaffected(self, model):
+        search = rag_search("Quel est le tarif de location par personne ?")
+        tariff = "Location 16 EUR par personne"
+        search["documents"][0].update(language="fr", text=tariff, title="Location")
+        model.side_effect = [proposal(answer=tariff + ". Autre question ?"),
+                             verified(unitBasis="EXPLICIT", basisQuote=tariff)]
+        self.assertIn(tariff, answer_knowledge(search, "fr")["answer"])
+        search["query"] = "How many towels per guest?"
+        search["documents"][0].update(language="en", text="2 towels per guest", title="Amenities")
+        model.side_effect = [proposal(answer="2 towels per guest. Anything else?"), verified()]
+        self.assertEqual(answer_knowledge(search, "en")["status"], "ANSWERABLE")
+
+    def test_wrapped_tier_at_endpoint_is_verified_with_the_price(self, model):
+        search = workshop_search()
+        search["query"] = "Pottery for 4, private lesson price?"
+        model.side_effect = [workshop_answer(citations=[{"source": 3, "lines": [2]}]),
+                             verified(unitBasis="EXPLICIT", basisQuote="Private 120 EUR\n(1-4 people)")]
+        self.assertEqual(answer_knowledge(search, "en")["answer"], WORKSHOP)
+        self.assertEqual(model.call_count, 2)
+
+    def test_negative_policy_can_be_rechecked_but_not_inferred(self, model):
+        search = rag_search("Are pets allowed in the sauna?")
+        search["documents"][0].update(language="en", title="Sauna", text="No pets allowed.")
+        response = proposal(answer="Pets aren't allowed in the sauna. Anything else?")
+        rejected = verified(supported=False, fullyAnswers=False)
+        model.side_effect = [response, rejected, response, verified()]
+        self.assertEqual(answer_knowledge(search, "en")["status"], "ANSWERABLE")
+        self.assertIn("policy statements", model.call_args_list[2].args[0])
+        model.side_effect = [response, rejected] * 2
+        self.assertFalse(answer_knowledge(search, "en")["answer"])
+
     def test_supplement_does_not_take_the_base_group_interval(self, model):
         search = workshop_search()
         search["query"] = "How much for an additional pottery student?"
