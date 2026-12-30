@@ -22,21 +22,21 @@ def plan_guest_order_session(request, latest, state, *, selected_code=None, scop
         valid = (result.status == "SUCCEEDED" and code in offerings and parsed is not None
                  and parsed.scheme in {"https", "http"} and parsed.hostname
                  and not parsed.username and not parsed.password)
-        text = template("guest_order.open", request.guest.preferredLanguage, url=url) if valid else template(
-            "guest_order.unavailable", request.guest.preferredLanguage)
-        if valid and code != "ROOM_SERVICE":
-            english = request.guest.preferredLanguage.lower().startswith("en")
-            if data.get("amendment"):
+        locale = request.guest.preferredLanguage
+        if not valid:
+            text = template("guest_order.unavailable", locale)
+        else:
+            title = " ".join(offerings[code].name.split())
+            english = locale.lower().startswith("en")
+            if code == "ROOM_SERVICE":
+                key = "guest_order.amend" if data.get("amendment") else "guest_order.open"
+                text = template(key, locale, name=title, url=url)
+            elif data.get("amendment"):
                 text = (f"*Update your order*\n\nReview your items and send your changes to the team.\n\n{url}"
                         if english else f"*Actualiza tu pedido*\n\nRevisa tus artículos y envía los cambios al equipo.\n\n{url}")
             else:
-                title = " ".join(offerings[code].name.split())
                 text = (f"*{title}*\n\nChoose your products and place your order here.\n\n{url}\n\nWe'll let you know when the team confirms it."
                         if english else f"*{title}*\n\nElige tus productos y envía tu pedido aquí.\n\n{url}\n\nTe avisaremos cuando el equipo lo confirme.")
-        elif valid and data.get("amendment"):
-            text = (f"*Update your order*\n\nYour items are saved. Edit your choices and send the changes to the kitchen.\n\n{url}"
-                    if request.guest.preferredLanguage.lower().startswith("en") else
-                    f"*Actualiza tu pedido*\n\nGuardamos tu selección. Ajusta los artículos o complementos y envía los cambios a cocina.\n\n{url}")
         return {"disposition": "RESPONSE_READY", "messages": [{"purpose": "ANSWER", "text": text,
                 "language": request.guest.preferredLanguage, "operationIds": [], "conversationTaskIds": []}],
                 "updated_summary": _summary(state, code) if valid and not data.get("amendment") else request.conversation.summary}

@@ -1,5 +1,5 @@
 {
-  "version": "7",
+  "version": "8",
   "templates": {
     "draft.cancelled": {
       "es": "Listo, descarté la solicitud que estabas preparando. ¿En qué más puedo ayudarte?",
@@ -22,8 +22,12 @@
       "en": "We couldn’t open the calendar. Your request hasn’t been sent.\n\nPlease try again in a few minutes."
     },
     "guest_order.open": {
-      "es": "*Servicio a la habitación*\n\nElige tus platillos y envía tu pedido desde el menú.\n\n{url}\n\nTe avisaremos por aquí cuando cocina lo confirme.",
-      "en": "*Room service*\n\nChoose your dishes and place your order from the menu.\n\n{url}\n\nWe’ll let you know when the kitchen confirms your order."
+      "es": "*{name}*\n\nElige tus platillos y envía tu pedido desde el menú.\n\n{url}\n\nTe avisaremos por aquí cuando cocina lo confirme.",
+      "en": "*{name}*\n\nChoose your dishes and place your order from the menu.\n\n{url}\n\nWe’ll let you know when the kitchen confirms your order."
+    },
+    "guest_order.amend": {
+      "es": "*{name} · Actualiza tu pedido*\n\nGuardamos tu selección. Ajusta los artículos o complementos y envía los cambios a cocina.\n\n{url}",
+      "en": "*{name} · Update your order*\n\nYour items are saved. Edit your choices and send the changes to the kitchen.\n\n{url}"
     },
     "guest_order.unavailable": {
       "es": "No pudimos abrir el menú. Tu pedido no se envió.\n\nInténtalo de nuevo en unos minutos.",
@@ -140,8 +144,8 @@
       "en": "What would you like to change? We’ll keep the rest of your order."
     },
     "order.cancelled": {
-      "en": "The room-service order was cancelled.",
-      "es": "El pedido de servicio a la habitación fue cancelado."
+      "en": "Your order was cancelled.",
+      "es": "Tu pedido fue cancelado."
     },
     "order.kitchen.change": {
       "en": "The kitchen has requested a change to your order. You can change it or cancel it completely.",
