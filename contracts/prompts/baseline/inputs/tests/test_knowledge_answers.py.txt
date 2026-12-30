@@ -1,4 +1,5 @@
 """Document QA contract. All model calls and tool receipts are synthetic."""
+import json
 import time
 from types import SimpleNamespace
 import unittest
@@ -31,7 +32,7 @@ def rag_search(query="How much is the private boat?"):
 
 
 def proposal(**changes):
-    return result({"status": "ANSWERABLE", "citations": [{"source": 2, "quote": QUOTE}],
+    return result({"status": "ANSWERABLE", "citations": [{"source": 2, "lines": [1]}],
                    "subjectEvidence": "private boat", "answer": REPLY, "confidence": 0.98, **changes})
 
 
@@ -67,7 +68,7 @@ class KnowledgeTests(unittest.TestCase):
 
     def test_approved_faq_keeps_canonical_answer_and_identifier(self, model):
         search = rag_search("When does the pool close?")
-        model.side_effect = [proposal(citations=[{"source": 1, "quote": "22:00"}],
+        model.side_effect = [proposal(citations=[{"source": 1, "lines": [1]}],
                                       answer=ANSWER, subjectEvidence="pool"), verified()]
         request = request_for(search)
         start = plan_v2_turn(request)
@@ -81,16 +82,48 @@ class KnowledgeTests(unittest.TestCase):
     def test_numeric_product_variant_requires_its_own_verbatim_evidence(self, model):
         search = rag_search("What's the rate for the 22-foot private boat?")
         doc = search["documents"][0]
-        doc["text"] = "Lancha de 22 pies.\nAmenities.\n" + QUOTE
+        doc["text"] = "Lancha de 22 pies.\n\nAmenities.\n \n" + QUOTE
         reply = REPLY.replace("private boat", "22-foot private boat")
-        model.side_effect = [proposal(answer=reply)]
+        model.side_effect = [proposal(answer=reply, citations=[{"source": 2, "lines": [3]}])]
         self.assertEqual(answer_knowledge(search, "en")["status"], "AMBIGUOUS")
-        model.side_effect = [proposal(answer=reply, citations=[
-            {"source": 2, "quote": "Lancha de 22 pies."}, {"source": 2, "quote": QUOTE},
-        ]), verified()]
+        model.side_effect = [proposal(answer=reply, citations=[{"source": 2, "lines": [1, 3]}]), verified()]
         response = answer_knowledge(search, "en")
         self.assertEqual(response["answer"], reply)
         self.assertEqual(response["sourceIds"], [doc["id"]])
+        prompt = model.call_args.args[0]
+        citations = json.loads(prompt.splitlines()[-1])["citations"]
+        self.assertEqual([item["quote"] for item in citations], ["Lancha de 22 pies.", QUOTE])
+        self.assertEqual([item["lines"] for item in citations], [[1], [3]])
+
+    def test_line_numbers_are_positive_local_and_strict(self, model):
+        for source, lines in ((0, [1]), (1, [2]), (2, []), (2, [-1]), (2, [0]), (2, [1, 3]),
+                              (2, [True]), (2, ["1"])):
+            with self.subTest(source=source, lines=lines):
+                model.side_effect = [proposal(citations=[{"source": source, "lines": lines}])]
+                response = answer_knowledge(rag_search(), "en")
+                self.assertEqual(response["status"], "AMBIGUOUS")
+                self.assertFalse(response["answer"])
+
+    def test_cross_language_rate_uses_named_subject_and_cited_tier_only(self, model):
+        search = rag_search("¿Cuánto cuesta?")
+        previous = "¿Dónde se da la clase de cerámica?"
+        doc = search["documents"][0]
+        doc.update(language="fr", category="Ateliers", title="Céramique",
+                   text="Cours de céramique\nEn groupe : 25,50 EUR\nCours particulier : 60 EUR")
+        self.assertEqual(answer_knowledge(search, "es")["status"], "NEEDS_CLARIFICATION")
+        model.assert_not_called()
+        search["query"] = "¿Cuánto cuesta en grupo?"
+        answer = "En grupo, la clase de cerámica cuesta 25,50 EUR. ¿Te ayudo con algo más?"
+        selected = proposal(answer=answer, subjectEvidence="clase de cerámica",
+                            citations=[{"source": 2, "lines": [1, 2]}])
+        model.side_effect = [selected, verified()]
+        self.assertEqual(answer_knowledge(search, "es", previous)["answer"], answer)
+        self.assertEqual(model.call_count, 2)
+        for call in model.call_args_list:
+            self.assertIn(previous, call.args[0])
+        model.side_effect = [proposal(answer=answer.replace("25,50", "60"), subjectEvidence="clase de cerámica",
+                                      citations=[{"source": 2, "lines": [1, 2]}])]
+        self.assertEqual(answer_knowledge(search, "es", previous)["status"], "AMBIGUOUS")
 
     def test_flat_rate_can_use_quoted_range_without_repeating_unquoted_headcount(self, model):
         search = rag_search("Total price for 3 on a private boat?")
@@ -103,7 +136,7 @@ class KnowledgeTests(unittest.TestCase):
 
     def test_multiple_claims_include_all_sources_and_competing_revisions(self, model):
         search = rag_search("What does a private boat cost? When does the pool close?")
-        model.side_effect = [proposal(citations=[{"source": 1, "quote": "22:00"}, {"source": 2, "quote": QUOTE}],
+        model.side_effect = [proposal(citations=[{"source": 1, "lines": [1]}, {"source": 2, "lines": [1]}],
                                       answer="The pool closes at 22:00. " + REPLY), verified()]
         request = request_for(search)
         snapshot, _ = resolve_rag_faq(request, search, time.perf_counter())
@@ -115,8 +148,8 @@ class KnowledgeTests(unittest.TestCase):
     def test_conflicts_report_both_sources_without_answering(self, model):
         search = rag_search()
         search["matches"][0].update(question=search["query"], answer="Private boat $999 MXN per group of 1-4.")
-        for steps in ([proposal(status="CONFLICT", citations=[{"source": 1, "quote": "$999"},
-                                                              {"source": 2, "quote": QUOTE}])],
+        for steps in ([proposal(status="CONFLICT", citations=[{"source": 1, "lines": [1]},
+                                                              {"source": 2, "lines": [1]}])],
                       [proposal(), verified(noConflictingSources=False, conflictingSources=[1])]):
             model.side_effect = steps
             response = answer_knowledge(search, "en")
@@ -125,8 +158,10 @@ class KnowledgeTests(unittest.TestCase):
             self.assertFalse(response["answer"])
 
     def test_unknown_quotes_prices_urls_or_unsupported_claims_are_withheld(self, model):
-        for invalid in (proposal(citations=[]), proposal(citations=[{"source": 3, "quote": QUOTE}]),
+        for invalid in (proposal(citations=[]), proposal(citations=[{"source": 3, "lines": [1]}]),
                         proposal(citations=[{"source": 2, "quote": "gratis por grupo"}]),
+                        proposal(citations=[{"source": 2, "lines": [1], "quote": "$500 MXN"}]),
+                        proposal(answer=REPLY.replace("1,500", "500")),
                         proposal(answer=REPLY.replace("1,500", "150")), proposal(answer=REPLY + " https://bad.test"),
                         proposal(confidence=0.89), AgentTimeoutError("slow")):
             model.side_effect = [invalid]

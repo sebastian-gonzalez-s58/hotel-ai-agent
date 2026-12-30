@@ -161,7 +161,7 @@ def effective_prompts():
                 return stop("boundary/V2_KNOWLEDGE_VERIFICATION")(prompt, **kwargs)
             record("boundary/V2_KNOWLEDGE_RETRIEVAL", prompt, kwargs)
             return OpenAiJsonResult({"status": "ANSWERABLE", "confidence": 1.0, "subjectEvidence": "pool",
-                "citations": [{"source": 1, "quote": "The pool closes at 22:00."}],
+                "citations": [{"source": 1, "lines": [1]}],
                 "answer": "The pool closes at 22:00. Can I help further?"}, OpenAiTokenUsage(), "synthetic")
 
         document_search = {"query": "When does the pool close?", "retrievalMode": "RAG_V1",
