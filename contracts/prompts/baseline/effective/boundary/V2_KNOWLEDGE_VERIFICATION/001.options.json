@@ -3,18 +3,6 @@
   "response_schema": {
     "additionalProperties": false,
     "properties": {
-      "basisQuote": {
-        "anyOf": [
-          {
-            "maxLength": 500,
-            "type": "string"
-          },
-          {
-            "type": "null"
-          }
-        ],
-        "title": "Basisquote"
-      },
       "confidence": {
         "maximum": 1,
         "minimum": 0,
@@ -60,16 +48,6 @@
       "supported": {
         "title": "Supported",
         "type": "boolean"
-      },
-      "unitBasis": {
-        "enum": [
-          "NOT_REQUESTED",
-          "EXPLICIT",
-          "UNSPECIFIED_DISCLOSED",
-          "UNSUPPORTED"
-        ],
-        "title": "Unitbasis",
-        "type": "string"
       }
     },
     "required": [
@@ -82,9 +60,7 @@
       "naturalAndNonredundant",
       "hasBriefHelpOffer",
       "confidence",
-      "conflictingSources",
-      "unitBasis",
-      "basisQuote"
+      "conflictingSources"
     ],
     "title": "Verification",
     "type": "object"

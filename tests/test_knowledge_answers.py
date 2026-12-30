@@ -39,8 +39,7 @@ def proposal(**changes):
 
 
 def verified(**changes):
-    return result(verification(**{"conflictingSources": [], "unitBasis": "NOT_REQUESTED",
-                                  "basisQuote": None, **changes}))
+    return result(verification(**{"conflictingSources": [], **changes}))
 
 
 def workshop_search():
@@ -77,7 +76,7 @@ class KnowledgeTests(unittest.TestCase):
             return workshop_answer(answer=text + ". ¿Necesitas algo más?", subjectEvidence="cerámica",
                                    citations=[{"source": 2, "lines": [1]}])
         corrected = bare + ". " + caveat
-        model.side_effect = [reply(bare), verified(), reply(corrected),
+        model.side_effect = [reply(bare), verified(unitBasis="NOT_REQUESTED", basisQuote=None), reply(corrected),
                              verified(unitBasis="UNSPECIFIED_DISCLOSED", basisQuote=caveat)]
         response = answer_knowledge(search, "es", previous)
         self.assertIn(corrected, response["answer"])
@@ -97,14 +96,14 @@ class KnowledgeTests(unittest.TestCase):
         self.assertIn(tariff, answer_knowledge(search, "fr")["answer"])
         search["query"] = "How many towels per guest?"
         search["documents"][0].update(language="en", text="2 towels per guest", title="Amenities")
-        model.side_effect = [proposal(answer="2 towels per guest. Anything else?"), verified()]
+        model.side_effect = [proposal(answer="2 towels per guest. Anything else?"),
+                             verified(unitBasis="NOT_REQUESTED", basisQuote=None)]
         self.assertEqual(answer_knowledge(search, "en")["status"], "ANSWERABLE")
 
     def test_wrapped_tier_at_endpoint_is_verified_with_the_price(self, model):
         search = workshop_search()
         search["query"] = "Pottery for 4, private lesson price?"
-        model.side_effect = [workshop_answer(citations=[{"source": 3, "lines": [2]}]),
-                             verified(unitBasis="EXPLICIT", basisQuote="Private 120 EUR\n(1-4 people)")]
+        model.side_effect = [workshop_answer(citations=[{"source": 3, "lines": [2]}]), verified()]
         self.assertEqual(answer_knowledge(search, "en")["answer"], WORKSHOP)
         self.assertEqual(model.call_count, 2)
 
@@ -112,7 +111,7 @@ class KnowledgeTests(unittest.TestCase):
         search = rag_search("Are pets allowed in the sauna?")
         search["documents"][0].update(language="en", title="Sauna", text="No pets allowed.")
         response = proposal(answer="Pets aren't allowed in the sauna. Anything else?")
-        rejected = verified(supported=False, fullyAnswers=False)
+        rejected = verified(supported=False, fullyAnswers=False, preservesNegations=False)
         model.side_effect = [response, rejected, response, verified()]
         self.assertEqual(answer_knowledge(search, "en")["status"], "ANSWERABLE")
         self.assertIn("policy statements", model.call_args_list[2].args[0])
@@ -202,6 +201,7 @@ class KnowledgeTests(unittest.TestCase):
 
     def test_no_second_reading_for_absence_live_status_clarification_or_low_budget(self, model):
         search = workshop_search()
+        search["query"] = "Is babysitting available?"
         for status in ("NO_MATCH", "NEEDS_LIVE_STATUS", "NEEDS_CLARIFICATION"):
             model.side_effect = [proposal(status=status)]
             self.assertEqual(answer_knowledge(search, "en")["status"], status)
@@ -209,6 +209,12 @@ class KnowledgeTests(unittest.TestCase):
             model.side_effect = [proposal(status="NO_MATCH")]
             self.assertEqual(answer_knowledge(search, "de")["status"], "NO_MATCH")
         self.assertEqual(model.call_count, 4)
+
+    def test_tier_lookup_also_recovers_quantities_written_in_words(self, model):
+        model.side_effect = [proposal(status="NO_MATCH"), workshop_answer(), verified()]
+        self.assertEqual(answer_knowledge(workshop_search(), "en")["answer"], WORKSHOP)
+        self.assertIn('"wrappedTiers": [{"rateLine": 2, "rangeLine": 3}]', model.call_args.args[0])
+        self.assertNotIn("unitBasis", model.call_args.args[0])
 
     def test_recovery_for_foreign_language_or_typo_still_needs_citations_and_verification(self, model):
         search = workshop_search()
