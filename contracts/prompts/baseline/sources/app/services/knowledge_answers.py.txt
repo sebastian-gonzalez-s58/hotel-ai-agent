@@ -424,7 +424,8 @@ def _navigation(indexed, question):
         if source["kind"] != "DOCUMENT":
             continue
         tokens = _title_tokens(source["title"])
-        near = any(get_close_matches(t, words, n=1, cutoff=0.85) for t in sorted(tokens)[:12] if t not in words)
+        # A weak match allows a second look only, never an answer by itself.
+        near = any(get_close_matches(t, words, n=1, cutoff=0.72) for t in sorted(tokens)[:12] if t not in words)
         numbers = [n for n, line in source["lines"].items() if len(line) <= 120 and re.search(r"\d", line)]
         row = dict(source=source["source"], title=source["title"][:100], possibleTypo=near,
                    numericLines=numbers[:18])
@@ -502,6 +503,13 @@ def _second_reading(context, sources, first):
                       "whether it is charged on that basis. Do not calculate or infer an amount.")
     elif reason == "RECHECK_LANGUAGE":
         correction = "Write both fields in targetLanguage. Keep names and amounts. Recheck all claims."
+    elif reason == "RECHECK_TIME":
+        correction = ("Use the schedule for the requested service and modality only. Cite EVERY "
+                      "required time line. Copy the time strings exactly including leading zeros "
+                      "and AM/PM. Do not convert clocks, translate times, or add numbers to the offer.")
+    elif reason == "MISSING_CITATION_OR_ANSWER" and context["previousQuestion"]:
+        correction = ("Resolve the subject from the previous question. Answer the new question only. "
+                      "Cite the exact requested detail and its service. Return a separate help offer.")
     elif reason == "VERIFIER_naturalAndNonredundant":
         correction = ("Give the requested details once, in one concise natural answer. "
                       "Keep the help offer brief, distinct from the answer and in the same language.")
@@ -579,6 +587,8 @@ def _decision(search, language, previous, started_at, usage):
     context = {"sources": indexed, "targetLanguage": language,
                "previousQuestion": previous, "question": query}
     overlap = _overlapping_sections(indexed, query)
+    if previous and not overlap and not _priced_headings(indexed, query):
+        overlap = _overlapping_sections(indexed, previous)
     if overlap:
         context["overlappingSections"] = overlap
     first = _evaluate(context, sources, reference, started_at, usage)
@@ -604,6 +614,20 @@ def _evaluate(context, sources, reference, started_at, usage):
     repair = "citationCorrection" in context
     groups = context.get("parallelSections", [])
     guidance = _REVIEW if repair else ""
+    words = _title_tokens(context["question"])
+    for source in context["sources"]:
+        if source["kind"] != "DOCUMENT" or len(words) < 2:
+            continue
+        heading = _title_tokens(source["title"])
+        if (heading & words and any(get_close_matches(t, sorted(words - heading), n=1, cutoff=0.82)
+                                    for t in sorted(heading - words)[:12])):
+            guidance += """
+Check the matching heading despite spelling variations and interpret abbreviated question
+words. For a location question use the printed address of the requested place or provider,
+often on a cover or contact page. A list of activities, a route or a region alone does
+not answer an address question. Never infer a pickup point from a business address.
+"""
+            break
     if any(s["kind"] == "FAQ" for s in context["sources"]) and any(
             s["kind"] == "DOCUMENT" for s in context["sources"]):
         guidance += """
@@ -670,7 +694,7 @@ the range qualifies only the private price. Shared is a modality, not a unit.
     offer = (proposed.helpOffer or "").strip()
     if not ids or not body or not offer:
         return _result("AMBIGUOUS", ids, "MISSING_CITATION_OR_ANSWER")
-    answer = body + (" " if body.endswith((".", "!", "?", "。", "！", "？", "…")) else ". ") + offer
+    answer = body + (" " if body.rstrip(')”’"*').endswith((".", "!", "?", "。", "！", "？", "…")) else ". ") + offer
     if proposed.confidence < 0.90:
         return _result("AMBIGUOUS", ids, "SELECTION_CONFIDENCE")
     if len(ids) != 1 and sources[ids[0]]["kind"] == "FAQ":
@@ -695,6 +719,11 @@ the range qualifies only the private price. Shared is a modality, not a unit.
         # add the missing number to a quote or accept a previous draft as proof.
         guest = _facts(context["question"]) | _facts(previous)
         printed = _facts(" ".join(sources[sid]["text"] for sid in ids))
+        # A clock may have been localized or one of several departure lines
+        # omitted. Never accept a converted or uncited time on this basis.
+        if (not repair and any(re.fullmatch(r"\d{1,2}:\d{2}", s) for s in printed)
+                and all(re.fullmatch(r"\d{1,2}(?:[:.]\d{2})?", s) for s in missing)):
+            return _result("AMBIGUOUS", ids, "RECHECK_TIME")
         # Allow a missing thousands separator to trigger re-selection only.
         # The replacement must still reproduce the printed amount exactly.
         def retry_key(literal):
@@ -708,6 +737,11 @@ the range qualifies only the private price. Shared is a modality, not a unit.
         return _result("AMBIGUOUS", ids, "UNSUPPORTED_LITERAL")
 
     verification = dict(context, citations=excerpts, proposedAnswer=answer)
+    if len(ids) > 1 and any(sources[sid]["kind"] == "FAQ" for sid in ids):
+        guidance += """
+Check the subject of every citation independently. If a cited FAQ concerns an unrelated
+activity, mark sameSubject false even if it happens to mention the same time or number.
+"""
     if repair and any(r.get("wrappedTiers") for r in context["navigation"]):
         guidance += """
 Verify the applicable rate and any inclusive range in the original spelling.

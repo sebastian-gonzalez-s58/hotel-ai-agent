@@ -216,6 +216,25 @@ class KnowledgeTests(unittest.TestCase):
         self.assertIn('"wrappedTiers": [{"rateLine": 2, "rangeLine": 3}]', model.call_args.args[0])
         self.assertNotIn("unitBasis", model.call_args.args[0])
 
+    def test_schedule_reselection_must_quote_every_printed_time(self, model):
+        search = rag_search("When are the guided walks?")
+        search["documents"][0].update(language="en", title="Guided walks", text="9:00 AM\n2:30 PM")
+        partial = proposal(answer="At 9:00 AM and 14:30. Anything else?")
+        complete = proposal(answer="At 9:00 AM and 2:30 PM. Anything else?",
+                            citations=[{"source": 2, "lines": [1, 2]}])
+        model.side_effect = [partial, complete, verified()]
+        self.assertIn("2:30 PM", answer_knowledge(search, "en")["answer"])
+        self.assertIn("Copy the time strings exactly", model.call_args_list[1].args[0])
+        model.side_effect = [partial, partial]
+        self.assertFalse(answer_knowledge(search, "en")["answer"])
+
+    def test_short_typo_only_permits_rereading_not_lower_confidence(self, model):
+        search = workshop_search()
+        search["query"] = "potry price please"
+        model.side_effect = [proposal(status="AMBIGUOUS"), workshop_answer(), verified(confidence=0.8)]
+        self.assertFalse(answer_knowledge(search, "en")["answer"])
+        self.assertEqual(model.call_count, 3)
+
     def test_recovery_for_foreign_language_or_typo_still_needs_citations_and_verification(self, model):
         search = workshop_search()
         german = "Die Privatstunde kostet 120 EUR für 1 bis 4 Personen. Noch Fragen?"
