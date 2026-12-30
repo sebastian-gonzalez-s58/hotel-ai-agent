@@ -66,6 +66,40 @@ def workshop_answer(**changes):
 
 @patch("app.services.faq_grounding.call_openai_json_result")
 class KnowledgeTests(unittest.TestCase):
+    def test_supplement_does_not_take_the_base_group_interval(self, model):
+        search = workshop_search()
+        search["query"] = "How much for an additional pottery student?"
+        search["documents"][1]["text"] = "Private 120 EUR\n(1-4 people) Extra student 15 EUR"
+        mixed = workshop_answer(answer="Each extra student costs 15 EUR for 1-4 people. Need help?",
+                                citations=[{"source": 3, "lines": [1, 2]}])
+        model.side_effect = [mixed, mixed]
+        self.assertEqual(answer_knowledge(search, "en")["decisionReason"], "MIXED_RATE_CONDITION")
+        fixed = "Each extra student costs 15 EUR. Need help?"
+        model.side_effect = [mixed, workshop_answer(answer=fixed, citations=[{"source": 3, "lines": [2]}]),
+                             verified()]
+        self.assertEqual(answer_knowledge(search, "en")["answer"], fixed)
+
+    def test_other_product_mention_cannot_silently_substitute_for_a_named_section(self, model):
+        search = workshop_search()
+        search["documents"][0].update(
+            title="Weekend retreat",
+            text="A weekend with a pottery lesson and a visit to a local art gallery.\nPrivate 300 EUR")
+        wrong = workshop_answer(answer="The lesson costs 300 EUR. Need help?",
+                                citations=[{"source": 2, "lines": [2]}])
+        model.side_effect = [wrong, wrong]
+        self.assertEqual(answer_knowledge(search, "en")["status"], "NEEDS_CLARIFICATION")
+        model.side_effect = [wrong, workshop_answer(), verified()]
+        self.assertEqual(answer_knowledge(search, "en")["answer"], WORKSHOP)
+        self.assertIn("Weekend retreat", model.call_args.args[0])
+
+    def test_missed_named_tier_can_be_reviewed_without_loosening_literal_checks(self, model):
+        search = workshop_search()
+        search["query"] = "Private pottery for 3 people?"
+        model.side_effect = [proposal(status="NO_MATCH"), workshop_answer(), verified()]
+        self.assertEqual(answer_knowledge(search, "en")["answer"], WORKSHOP)
+        model.side_effect = [proposal(status="NO_MATCH"), workshop_answer(answer=WORKSHOP.replace("120", "111"))]
+        self.assertFalse(answer_knowledge(search, "en")["answer"])
+
     def test_table_review_keeps_all_competitors_and_requires_complete_independent_check(self, model):
         search = workshop_search()
         conflict = proposal(status="CONFLICT", citations=[{"source": 2, "lines": [2]},

@@ -270,11 +270,16 @@ def _mixed_rate_condition(answer, documents):
         rows = _source_lines(document["text"])
         for n, row in rows.items():
             bounds = re.match(r"^\(\s*(\d+)\s*[-–—]\s*(\d+)\b", row)
-            if n < 3 or not bounds or not set(bounds.groups()) <= facts:
+            if n < 2 or not bounds or not set(bounds.groups()) <= facts:
                 continue
-            earlier = _single_rate(rows[n - 2])
+            earlier = _single_rate(rows.get(n - 2, ""))
             parent = _single_rate(rows[n - 1])
-            if earlier and parent and earlier in facts and parent not in facts and earlier not in bounds.groups():
+            # A parenthesis followed by a surcharge still qualifies the base
+            # rate. If both bounds are quoted, require the base price too.
+            supplement = _single_rate(row.partition(")")[2])
+            if parent and parent not in facts and any(
+                price and price in facts and price not in bounds.groups() for price in (earlier, supplement)
+            ):
                 return True
     return False
 
@@ -324,6 +329,33 @@ def _title_tokens(text):
     normalized = unicodedata.normalize("NFKD", text.casefold())
     normalized = "".join(ch for ch in normalized if not unicodedata.combining(ch))
     return set(re.findall(r"[^\W\d_]{5,48}", normalized))
+
+
+def _priced_headings(indexed, query):
+    words = _title_tokens(query)
+    matches = {}
+    for row in indexed:
+        if row["kind"] != "DOCUMENT":
+            continue
+        common = words & _title_tokens(row["title"])
+        if common and any(_single_rate(line) for line in row["lines"].values()):
+            matches[row["source"]] = common
+    return matches
+
+
+def _overlapping_sections(indexed, query):
+    """Locate price tables whose title is also mentioned under another heading."""
+    matches = _priced_headings(indexed, query)
+    if not matches:
+        return None
+    words = set.union(*matches.values())
+    mentions = [row["source"] for row in indexed if row["kind"] == "DOCUMENT" and
+                row["source"] not in matches and
+                any(len(line) > 50 and words.intersection(_title_tokens(line)) for line in row["lines"].values())
+                and any(_single_rate(line) for line in row["lines"].values())]
+    if not mentions:
+        return None
+    return {"headingMatches": list(matches), "otherDescriptions": mentions}
 
 
 def _navigation(indexed, question):
@@ -395,14 +427,19 @@ def _second_reading(context, sources, first):
         return None
     groups = []
     if reason == "MIXED_RATE_CONDITION":
-        correction = ("Do not attach a parenthetical range under a different rate to the requested "
-                      "price. Cite the exact rate row. Withhold if scope is unclear.")
+        correction = ("Give only the requested price. For a surcharge give only the extra charge, "
+                      "without a range. Never attach the base range to the surcharge or another rate.")
     elif reason == "RECHECK_LANGUAGE":
         correction = "Write both fields in targetLanguage. Keep names and amounts. Recheck all claims."
     elif reason == "RECHECK_NUMBER":
-        correction = ("Use a price-only sentence for a simple rate. Copy the exact currency and separators "
-                      "from the relevant line. Omit nonessential digits in translated labels, even digits "
-                      "meaning a single unit. Cite any numeric identifier from its actual line.")
+        correction = ("For a single unambiguous rate, put ONLY the printed amount and currency in answer "
+                      "with a short predicate. No product name, no quantity and no translated unit label. "
+                      "For a group tier use only the printed amount and inclusive range. For a policy give "
+                      "the published rule with its exact threshold. Do not echo the guest's example.")
+    elif reason == "RECHECK_VARIANT":
+        correction = ("A word from the question matches another priced heading. Recheck the exact "
+                      "option against every table. Name the priced option explicitly. If several match, "
+                      "give their rates separately by name or ask for clarification.")
     elif first["status"] == "CONFLICT":
         groups = _parallel_sections(indexed, sources, first["sourceIds"])
         if not groups:
@@ -431,7 +468,9 @@ def _second_reading(context, sources, first):
         languages = {_language(s["language"]) for s in indexed if s["kind"] == "DOCUMENT"}
         cross_language = (_language(context["targetLanguage"]) not in languages and
                           any(row["numericLines"] for row in navigation))
-        if not cross_language and not any(row["possibleTypo"] for row in navigation):
+        named_quantity = (context["previousQuestion"] or _facts(context["question"])) and _priced_headings(
+            indexed, context["question"] + " " + context["previousQuestion"])
+        if not cross_language and not named_quantity and not any(row["possibleTypo"] for row in navigation):
             return None
     return dict(context, navigation=navigation, parallelSections=groups, citationCorrection=correction)
 
@@ -449,6 +488,9 @@ def _decision(search, language, previous, started_at, usage):
     indexed = _indexed_sources(sources)
     context = {"sources": indexed, "targetLanguage": language,
                "previousQuestion": previous, "question": query}
+    overlap = _overlapping_sections(indexed, query)
+    if overlap:
+        context["overlappingSections"] = overlap
     first = _evaluate(context, sources, reference, started_at, usage)
     if first["status"] in ("ANSWERABLE", NEEDS_REFERENCE, "NEEDS_LIVE_STATUS"):
         return first
@@ -472,6 +514,15 @@ def _evaluate(context, sources, reference, started_at, usage):
     repair = "citationCorrection" in context
     groups = context.get("parallelSections", [])
     guidance = _REVIEW if repair else ""
+    if context.get("overlappingSections"):
+        guidance += """
+overlappingSections is a navigation aid, not evidence. A term from the question appears
+in both a heading and another product's description. Check the full name and qualifications.
+Do not silently quote a differently named variant that only mentions the activity. Explicitly
+name the product whose price you give. Separately branded options are not conflicting rates.
+If two named options fit, list both labelled prices separately or clarify. Never infer
+that copied prose establishes the identity or duration of a service.
+"""
     indexed = context["sources"]
     previous = context["previousQuestion"]
     proposed = _call(_SELECT + guidance + json.dumps(context, ensure_ascii=False), "V2_KNOWLEDGE_RETRIEVAL",
@@ -501,6 +552,13 @@ def _evaluate(context, sources, reference, started_at, usage):
     if len(ids) != 1 and sources[ids[0]]["kind"] == "FAQ":
         return _result("AMBIGUOUS", ids, "MULTIPLE_FAQ")
 
+    overlaps = context.get("overlappingSections")
+    if overlaps and _facts(answer):
+        mentioned = overlaps["otherDescriptions"]
+        if all(c["source"] in mentioned for c in excerpts):
+            if repair:
+                return _result(NEEDS_REFERENCE, reason="UNVERIFIED_VARIANT")
+            return _result("AMBIGUOUS", ids, "RECHECK_VARIANT")
     if groups and not _covers_sections(answer, indexed, groups, excerpts):
         return _result("AMBIGUOUS", ids, "UNRESOLVED_SCOPE")
     if _mixed_rate_condition(answer, (sources[sid] for sid in ids)):
