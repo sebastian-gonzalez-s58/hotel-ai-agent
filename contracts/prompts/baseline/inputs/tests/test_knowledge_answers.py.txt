@@ -42,8 +42,118 @@ def verified(**changes):
     return result(verification(**{"conflictingSources": [], **changes}))
 
 
+def workshop_search():
+    search = rag_search("How much is the private pottery lesson for two?")
+    template = search["documents"][0]
+    search["documents"] = [
+        dict(template, id=str(uuid4()), documentId=str(uuid4()), versionId=str(uuid4()),
+             title=title, text=text, language=language)
+        for language, title, text in [
+            ("es", "Cerámica", "Grupal 25 EUR\nPrivada 120 EUR\n(1-4 personas)"),
+            ("en", "Pottery", "Group 25 EUR\nPrivate 120 EUR\n(1-4 people)"),
+        ]
+    ]
+    return search
+
+
+WORKSHOP = "A private pottery lesson is 120 EUR for 1 to 4 people. Need any other details?"
+
+
+def workshop_answer(**changes):
+    return proposal(**{"answer": WORKSHOP, "subjectEvidence": "pottery",
+                       "citations": [{"source": 3, "lines": [2, 3]}], **changes})
+
+
 @patch("app.services.faq_grounding.call_openai_json_result")
 class KnowledgeTests(unittest.TestCase):
+    def test_table_review_keeps_all_competitors_and_requires_complete_independent_check(self, model):
+        search = workshop_search()
+        conflict = proposal(status="CONFLICT", citations=[{"source": 2, "lines": [2]},
+                                                          {"source": 3, "lines": [2]}])
+        for relation, checked, expected in (("TRANSLATIONS", [2, 3], "ANSWERABLE"),
+                                             ("TRANSLATIONS", [2], "CONFLICT"),
+                                             ("UNRESOLVED", [2, 3], "CONFLICT")):
+            with self.subTest(relation=relation, checked=checked):
+                model.side_effect = [conflict, workshop_answer(),
+                                     verified(checkedSections=checked, relationship=relation)]
+                response = answer_knowledge(search, "en")
+                self.assertEqual(response["status"], expected)
+                self.assertEqual(response["usage"]["totalTokens"], 45)
+                for call in model.call_args_list[-2:]:
+                    self.assertIn(SOURCE_ANSWER, call.args[0])
+                    self.assertIn("Privada 120 EUR", call.args[0])
+                    self.assertIn("Private 120 EUR", call.args[0])
+                    self.assertNotIn("private boat", call.args[0])
+        model.side_effect = [conflict, AgentTimeoutError("late")]
+        self.assertEqual(answer_knowledge(search, "en")["status"], "CONFLICT")
+
+    def test_conflicting_currency_amount_or_tier_never_opens_a_second_reading(self, model):
+        for old, new in [("120", "150"), ("EUR", "USD"), ("1-4", "1-5")]:
+            search = workshop_search()
+            doc = search["documents"][1]
+            doc["text"] = doc["text"].replace(old, new)
+            model.side_effect = [proposal(status="CONFLICT", citations=[
+                {"source": 2, "lines": [2, 3]}, {"source": 3, "lines": [2, 3]}])]
+            self.assertEqual(answer_knowledge(search, "en")["status"], "CONFLICT")
+        self.assertEqual(model.call_count, 3)
+
+    def test_variants_need_evidence_from_each_distinct_table(self, model):
+        search = workshop_search()
+        search["documents"].extend(dict(d, title="Deluxe", text=d["text"].replace("120", "180"),
+                                        id=str(uuid4()), documentId=str(uuid4()), versionId=str(uuid4()))
+                                   for d in workshop_search()["documents"])
+        conflict = proposal(status="CONFLICT", citations=[{"source": i, "lines": [2]} for i in range(2, 6)])
+        model.side_effect = [conflict, workshop_answer()]
+        self.assertEqual(answer_knowledge(search, "en")["status"], "CONFLICT")
+        model.side_effect = [conflict, workshop_answer(
+            answer="Private pottery costs 120 EUR, Deluxe 180 EUR for 1 to 4 people. Need help?",
+            citations=[{"source": 3, "lines": [2, 3]}, {"source": 5, "lines": [2, 3]}]),
+            verified(relationship="DISTINCT_OPTIONS", checkedSections=[2, 3, 4, 5])]
+        response = answer_knowledge(search, "en")
+        self.assertEqual(response["status"], "ANSWERABLE")
+        self.assertEqual(len(response["sourceIds"]), 2)
+
+    def test_no_second_reading_for_absence_live_status_clarification_or_low_budget(self, model):
+        search = workshop_search()
+        for status in ("NO_MATCH", "NEEDS_LIVE_STATUS", "NEEDS_CLARIFICATION"):
+            model.side_effect = [proposal(status=status)]
+            self.assertEqual(answer_knowledge(search, "en")["status"], status)
+        with patch("app.services.knowledge_answers._timeout", return_value=4.5):
+            model.side_effect = [proposal(status="NO_MATCH")]
+            self.assertEqual(answer_knowledge(search, "de")["status"], "NO_MATCH")
+        self.assertEqual(model.call_count, 4)
+
+    def test_recovery_for_foreign_language_or_typo_still_needs_citations_and_verification(self, model):
+        search = workshop_search()
+        german = "Die Privatstunde kostet 120 EUR für 1 bis 4 Personen. Noch Fragen?"
+        model.side_effect = [proposal(status="NO_MATCH"), workshop_answer(answer=german), verified()]
+        self.assertEqual(answer_knowledge(search, "de")["answer"], german)
+        search["query"] = "Private potteryy price please"
+        model.side_effect = [proposal(status="AMBIGUOUS"), workshop_answer(), verified(supported=False)]
+        self.assertEqual(answer_knowledge(search, "en")["status"], "AMBIGUOUS")
+        self.assertEqual(model.call_count, 6)
+
+    def test_invalid_local_line_can_be_reselected_once_without_fabricating_citations(self, model):
+        search = workshop_search()
+        invalid = workshop_answer(citations=[{"source": 3, "lines": [123]}])
+        model.side_effect = [invalid, invalid]
+        self.assertEqual(answer_knowledge(search, "en")["status"], "AMBIGUOUS")
+        model.side_effect = [invalid, workshop_answer(), verified()]
+        self.assertEqual(answer_knowledge(search, "en")["answer"], WORKSHOP)
+        model.side_effect = [workshop_answer(), verified(fullyAnswers=False), workshop_answer(),
+                             verified(fullyAnswers=False)]
+        self.assertEqual(answer_knowledge(search, "en")["status"], "AMBIGUOUS")
+        self.assertEqual(model.call_count, 9)
+
+    def test_separator_correction_never_accepts_unprinted_number(self, model):
+        search = rag_search()
+        wrong = proposal(answer=REPLY.replace("1,500", "1500"))
+        model.side_effect = [wrong, wrong]
+        self.assertEqual(answer_knowledge(search, "en")["status"], "AMBIGUOUS")
+        model.side_effect = [wrong, proposal(), verified()]
+        self.assertEqual(answer_knowledge(search, "en")["answer"], REPLY)
+        self.assertEqual(model.call_count, 5)
+
     def test_document_answer_retains_language_and_verified_receipt(self, model):
         model.side_effect = [proposal(), verified()]
         search = rag_search()
