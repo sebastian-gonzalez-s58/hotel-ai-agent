@@ -33,7 +33,7 @@
       "answer": {
         "anyOf": [
           {
-            "maxLength": 2000,
+            "maxLength": 1800,
             "type": "string"
           },
           {
@@ -55,6 +55,18 @@
         "minimum": 0,
         "title": "Confidence",
         "type": "number"
+      },
+      "helpOffer": {
+        "anyOf": [
+          {
+            "maxLength": 180,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Helpoffer"
       },
       "status": {
         "enum": [
@@ -82,10 +94,11 @@
       }
     },
     "required": [
-      "status",
-      "citations",
       "subjectEvidence",
+      "status",
       "answer",
+      "helpOffer",
+      "citations",
       "confidence"
     ],
     "title": "Selection",

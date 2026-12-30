@@ -32,8 +32,10 @@ def rag_search(query="How much is the private boat?"):
 
 
 def proposal(**changes):
+    body, _, offer = changes.pop("answer", REPLY).rpartition(". ")
     return result({"status": "ANSWERABLE", "citations": [{"source": 2, "lines": [1]}],
-                   "subjectEvidence": "private boat", "answer": REPLY, "confidence": 0.98, **changes})
+                   "subjectEvidence": "private boat", "answer": body + ".", "helpOffer": offer,
+                   "confidence": 0.98, **changes})
 
 
 def verified(**changes):
@@ -84,7 +86,7 @@ class KnowledgeTests(unittest.TestCase):
         doc = search["documents"][0]
         doc["text"] = "Lancha de 22 pies.\n\nAmenities.\n \n" + QUOTE
         reply = REPLY.replace("private boat", "22-foot private boat")
-        model.side_effect = [proposal(answer=reply, citations=[{"source": 2, "lines": [3]}])]
+        model.side_effect = [proposal(answer=reply, citations=[{"source": 2, "lines": [3]}])] * 2
         self.assertEqual(answer_knowledge(search, "en")["status"], "AMBIGUOUS")
         model.side_effect = [proposal(answer=reply, citations=[{"source": 2, "lines": [1, 3]}]), verified()]
         response = answer_knowledge(search, "en")
@@ -127,12 +129,35 @@ class KnowledgeTests(unittest.TestCase):
 
     def test_flat_rate_can_use_quoted_range_without_repeating_unquoted_headcount(self, model):
         search = rag_search("Total price for 3 on a private boat?")
-        model.side_effect = [proposal(answer=REPLY.replace("1 to 4", "3"))]
+        model.side_effect = [proposal(answer=REPLY.replace("1 to 4", "3"))] * 2
         self.assertEqual(answer_knowledge(search, "en")["status"], "AMBIGUOUS")
+        self.assertEqual(model.call_count, 2)
         model.side_effect = [proposal(), verified()]
         response = answer_knowledge(search, "en")
         self.assertEqual(response["answer"], REPLY)
         self.assertIn("without\nrestating the requested headcount", model.call_args_list[-2].args[0])
+
+    def test_one_tier_repair_must_be_grounded_and_independently_verified(self, model):
+        search = rag_search("Total price for 3 on a private boat?")
+        unchecked = proposal(answer=REPLY.replace("1 to 4", "3"))
+        model.side_effect = [unchecked, proposal(), verified()]
+        result = answer_knowledge(search, "en")
+        self.assertEqual(result["answer"], REPLY)
+        self.assertEqual(result["usage"]["totalTokens"], 45)
+        self.assertIn("citationCorrection", model.call_args_list[1].args[0])
+        self.assertNotIn("per group of 3", model.call_args_list[1].args[0])
+        self.assertEqual(model.call_args.kwargs["purpose"], "V2_KNOWLEDGE_VERIFICATION")
+        model.side_effect = [unchecked, proposal(), verified(noConflictingSources=False)]
+        self.assertEqual(answer_knowledge(search, "en")["status"], "CONFLICT")
+        model.side_effect = [unchecked, proposal(status="NEEDS_CLARIFICATION")]
+        self.assertEqual(answer_knowledge(search, "en")["status"], "NEEDS_CLARIFICATION")
+
+    def test_close_is_required_and_verified_together_with_the_answer(self, model):
+        model.side_effect = [proposal(helpOffer=None)]
+        self.assertFalse(answer_knowledge(rag_search(), "en")["answer"])
+        model.side_effect = [proposal(helpOffer="Need a $999 deal?")]
+        self.assertFalse(answer_knowledge(rag_search(), "en")["answer"])
+        self.assertEqual(model.call_count, 2)
 
     def test_multiple_claims_include_all_sources_and_competing_revisions(self, model):
         search = rag_search("What does a private boat cost? When does the pool close?")
@@ -164,7 +189,7 @@ class KnowledgeTests(unittest.TestCase):
                         proposal(answer=REPLY.replace("1,500", "500")),
                         proposal(answer=REPLY.replace("1,500", "150")), proposal(answer=REPLY + " https://bad.test"),
                         proposal(confidence=0.89), AgentTimeoutError("slow")):
-            model.side_effect = [invalid]
+            model.side_effect = [invalid, invalid]
             search = rag_search("I thought the private boat was $150, is that right?")
             self.assertEqual(answer_knowledge(search, "en")["status"], "AMBIGUOUS")
         for field in verification():
