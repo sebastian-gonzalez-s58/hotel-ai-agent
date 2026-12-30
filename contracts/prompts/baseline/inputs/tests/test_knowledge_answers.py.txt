@@ -78,6 +78,29 @@ class KnowledgeTests(unittest.TestCase):
         receipt, _ = start_receipt(request, start)
         self.assertEqual(plan_v2_turn(receipt).messages[0].text, ANSWER)
 
+    def test_numeric_product_variant_requires_its_own_verbatim_evidence(self, model):
+        search = rag_search("What's the rate for the 22-foot private boat?")
+        doc = search["documents"][0]
+        doc["text"] = "Lancha de 22 pies.\nAmenities.\n" + QUOTE
+        reply = REPLY.replace("private boat", "22-foot private boat")
+        model.side_effect = [proposal(answer=reply)]
+        self.assertEqual(answer_knowledge(search, "en")["status"], "AMBIGUOUS")
+        model.side_effect = [proposal(answer=reply, citations=[
+            {"source": 2, "quote": "Lancha de 22 pies."}, {"source": 2, "quote": QUOTE},
+        ]), verified()]
+        response = answer_knowledge(search, "en")
+        self.assertEqual(response["answer"], reply)
+        self.assertEqual(response["sourceIds"], [doc["id"]])
+
+    def test_flat_rate_can_use_quoted_range_without_repeating_unquoted_headcount(self, model):
+        search = rag_search("Total price for 3 on a private boat?")
+        model.side_effect = [proposal(answer=REPLY.replace("1 to 4", "3"))]
+        self.assertEqual(answer_knowledge(search, "en")["status"], "AMBIGUOUS")
+        model.side_effect = [proposal(), verified()]
+        response = answer_knowledge(search, "en")
+        self.assertEqual(response["answer"], REPLY)
+        self.assertIn("without\nrestating the requested headcount", model.call_args_list[-2].args[0])
+
     def test_multiple_claims_include_all_sources_and_competing_revisions(self, model):
         search = rag_search("What does a private boat cost? When does the pool close?")
         model.side_effect = [proposal(citations=[{"source": 1, "quote": "22:00"}, {"source": 2, "quote": QUOTE}],
