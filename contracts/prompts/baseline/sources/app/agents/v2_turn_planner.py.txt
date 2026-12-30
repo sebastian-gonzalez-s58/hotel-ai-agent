@@ -3733,10 +3733,16 @@ def _ensure_personalized_service_menu(request: AgentTurnRequest, messages: list[
     if language_enabled(request):
         text = (template("greeting.named", request.guest.preferredLanguage, name=first_name)
                 if first_name else template("greeting", request.guest.preferredLanguage))
+    title = template("menu.title", "es" if spanish else "en")
+    if settings.service_menu_hotel_header:
+        hotel = " ".join(request.hotel.name.split())
+        # Keep the localized default if the name cannot fit the WhatsApp header.
+        if hotel and hotel != "ChatbotInn Hotel" and len(hotel.encode("utf-16-le")) <= 120:
+            title = hotel
     message["text"] = text
     message["interaction"] = {
         "type": "BUTTONS" if len(options) <= 3 else "LIST",
-        "title": template("menu.title", request.guest.preferredLanguage) if language_enabled(request) else "Servicios del hotel" if spanish else "Hotel services",
+        "title": title,
         "body": text,
         "buttonText": template("menu.open", request.guest.preferredLanguage) if language_enabled(request) else "Ver servicios" if spanish else "View services",
         "options": options,
