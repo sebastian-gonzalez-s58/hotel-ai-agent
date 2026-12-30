@@ -1,0 +1,143 @@
+import base64
+import io
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import time
+from types import SimpleNamespace
+from unittest import TestCase
+from unittest.mock import Mock, patch
+from uuid import uuid4
+from zipfile import ZipFile
+
+from app import document_job as worker
+from app.services import document_ingestion as ingest
+from app.services.document_extract import _word
+
+
+def deadline():
+    return time.monotonic() + 80
+
+
+class DocumentJobTests(TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.path = self.tmp / "source"
+
+    @patch.object(worker, "PublicConnection")
+    def test_only_signed_storage_never_follows_redirects(self, connect):
+        for url in [
+            "https://127.0.0.1/file", "https://bucket.wasabisys.com.example/file?X-Amz-Signature=x",
+            "https://s3.wasabisys.com/document", "http://s3.wasabisys.com/file?X-Amz-Signature=x",
+            "https://s3.wasabisys.com@host.example/file?X-Amz-Signature=x",
+        ]:
+            with self.assertRaises(ingest.DocumentError):
+                worker._download(url, self.path)
+        connect.assert_not_called()
+        response = connect.return_value.getresponse.return_value.__enter__.return_value
+        response.status = 302
+        with self.assertRaises(ingest.DocumentError):
+            worker._download("https://s3.example.wasabisys.com/file?X-Amz-Signature=x", self.path)
+        self.assertEqual(connect.call_count, 1)
+        response.read.assert_not_called()
+        self.assertNotIn("Authorization", connect.return_value.request.call_args.kwargs["headers"])
+
+    @patch.object(worker, "PublicConnection")
+    def test_bound_streamed_download(self, connect):
+        response = connect.return_value.getresponse.return_value.__enter__.return_value
+        response.status = 200
+        response.length = None
+        response.read.side_effect = [b"abc", b"def", b""]
+        with patch.object(worker, "MAX_BYTES", 5), self.assertRaisesRegex(ingest.DocumentError, "50 MB"):
+            worker._download("https://s3.wasabisys.com/doc?X-Amz-Signature=a", self.path)
+
+    @patch.object(worker, "settings")
+    @patch.object(worker.httpx, "Client")
+    @patch.object(worker, "_process")
+    def test_failure_only_reported_to_issuing_backend(self, process, client, settings):
+        ticket = uuid4()
+        settings.chatbotinn_api_base_url = "https://backend.example"
+        settings.chatbotinn_api_internal_token = "private"
+        process.side_effect = ValueError("Do not expose signed link, contents or credentials")
+        post = client.return_value.__enter__.return_value.post
+        post.return_value.status_code = 200
+        self.assertEqual(worker.run(ticket), "error")
+        self.assertFalse(client.call_args.kwargs["follow_redirects"])
+        self.assertEqual("Bearer private", client.call_args.kwargs["headers"]["Authorization"])
+        self.assertEqual([call.args[0] for call in post.call_args_list], [
+            f"https://backend.example/api/agent/document-jobs/{ticket}/claim",
+            f"https://backend.example/api/agent/document-jobs/{ticket}/result",
+        ])
+        self.assertNotIn("credentials", post.call_args.kwargs["json"]["error"])
+
+    def test_docx_rows_and_explicit_page_break(self):
+        buf = io.BytesIO()
+        with ZipFile(buf, "w") as z:
+            z.writestr("word/document.xml", """<doc xmlns:w="test"><w:tr>
+            <w:tc><w:p><w:t>Tiempo</w:t></w:p></w:tc>
+            <w:tc><w:p><w:t>2 horas</w:t></w:p></w:tc>
+            </w:tr><w:br w:type="page"/><w:t>Final</w:t></doc>""")
+        buf.seek(0)
+        self.assertEqual("Tiempo | 2 horas\n\fFinal", _word(buf))
+
+    def test_scanned_pdf_rendered_without_native_text(self):
+        from PIL import Image
+        image = Image.new("RGB", (125, 150), "white")
+        image.save(self.path, "PDF", save_all=True, append_images=[image])
+        self.assertEqual(worker._kind(self.path, "A.pdf"), "pdf")
+        result = ingest._reader(self.tmp, "pdf", 1, deadline())
+        self.assertEqual(result["pages"], 2)
+        for num, item in enumerate(result["items"], 1):
+            self.assertEqual(num, item["page"])
+            self.assertFalse(item["text"])
+            self.assertEqual("JPEG", Image.open(io.BytesIO(base64.b64decode(item["image"]))).format)
+
+    @patch.object(ingest, "get_openai_client")
+    @patch.object(ingest, "embed_texts")
+    def test_page_boundaries_and_language_preserved(self, embed, client):
+        self.path.write_text("Opening hours\n" + "Our hours are from 9 AM until 5 PM.\n" * 140
+                             + "\fClosed on bank holidays.", encoding="utf8")
+        embed.side_effect = lambda rows, **kw: ([[0.01] * 512 for _ in rows], {"inputTokens": 100})
+        result = ingest.ingest(self.tmp, "txt", {"language": "en-US"}, deadline(), Mock())
+        chunks = result["chunks"]
+        self.assertGreater(len(chunks), 2)
+        self.assertTrue(all(c["page"] == 1 and c["title"] == "Opening hours" for c in chunks[:-1]))
+        self.assertTrue(all(c["language"] == "en" and len(c["text"]) <= 2800 for c in chunks))
+        self.assertEqual(chunks[-1]["page"], 2)
+        self.assertEqual(chunks[-1]["text"], "Closed on bank holidays.")
+        self.assertEqual(result["usage"]["embeddingTokens"], 100)
+        client.return_value.responses.create.assert_not_called()
+
+    def test_vision_warnings_are_visible_on_page_and_job(self):
+        client = Mock()
+        response = SimpleNamespace(output_text="""{"title":"Lunch","text":"Open from noon.",
+            "language":"en","warnings":["Confirma el horario de cierre."]}""", usage=None)
+        client.with_options.return_value.responses.create.return_value = response
+        mocked = {"pages": 1, "items": [{"page": 1, "image": "xyz", "text": ""}]}
+        with patch.object(ingest, "get_openai_client", return_value=client), \
+                patch.object(ingest, "_reader", return_value=mocked), \
+                patch.object(ingest, "embed_texts", return_value=([[.01] * 512], {})):
+            result = ingest.ingest(self.tmp, "pdf", {"language": "auto"}, deadline(), Mock())
+        chunk, = result["chunks"]
+        self.assertEqual(chunk["title"], "Lunch")
+        self.assertEqual(chunk["language"], "en")
+        self.assertIn(chunk["warnings"][0], result["warnings"][0])
+        opts = client.with_options.return_value.responses.create.call_args.kwargs
+        self.assertFalse(opts["store"])
+        self.assertNotIn("tools", opts)
+
+    @patch.object(ingest, "_reader", return_value={"text": "Noche, 25 MXN"})
+    @patch.object(ingest, "_visual", side_effect=RuntimeError("model unavailable"))
+    def test_ocr_fallback_always_marked(self, visual, reader):
+        page = {"page": 4, "image": "AQ==", "text": ""}
+        n, title, text, lang, warnings, _ = ingest._read_page(page, Mock(), self.tmp, "es", deadline())
+        self.assertEqual((n, text, lang), (4, "Noche, 25 MXN", "es"))
+        self.assertIn("manualmente", warnings[0])
+        self.assertEqual(reader.call_args.args[1], "ocr")
+
+    def test_rejects_empty_or_oversize_documents(self):
+        for text in ["", "a" * 700_001, "test\f" * 80]:
+            self.path.write_text(text, encoding="utf8")
+            with patch.object(ingest, "get_openai_client"), self.assertRaises(ingest.DocumentError):
+                ingest.ingest(self.tmp, "txt", {}, deadline(), Mock())

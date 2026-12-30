@@ -1,0 +1,93 @@
+{
+  "purpose": "V2_KNOWLEDGE_RETRIEVAL",
+  "response_schema": {
+    "$defs": {
+      "Citation": {
+        "additionalProperties": false,
+        "properties": {
+          "quote": {
+            "maxLength": 600,
+            "minLength": 1,
+            "title": "Quote",
+            "type": "string"
+          },
+          "source": {
+            "minimum": 1,
+            "title": "Source",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "source",
+          "quote"
+        ],
+        "title": "Citation",
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "answer": {
+        "anyOf": [
+          {
+            "maxLength": 2000,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Answer"
+      },
+      "citations": {
+        "items": {
+          "$ref": "#/$defs/Citation"
+        },
+        "maxItems": 8,
+        "title": "Citations",
+        "type": "array"
+      },
+      "confidence": {
+        "maximum": 1,
+        "minimum": 0,
+        "title": "Confidence",
+        "type": "number"
+      },
+      "status": {
+        "enum": [
+          "ANSWERABLE",
+          "NO_MATCH",
+          "AMBIGUOUS",
+          "NEEDS_CLARIFICATION",
+          "NEEDS_LIVE_STATUS",
+          "CONFLICT"
+        ],
+        "title": "Status",
+        "type": "string"
+      },
+      "subjectEvidence": {
+        "anyOf": [
+          {
+            "maxLength": 220,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Subjectevidence"
+      }
+    },
+    "required": [
+      "status",
+      "citations",
+      "subjectEvidence",
+      "answer",
+      "confidence"
+    ],
+    "title": "Selection",
+    "type": "object"
+  },
+  "response_schema_name": "v2_knowledge_retrieval",
+  "strict_schema": true
+}

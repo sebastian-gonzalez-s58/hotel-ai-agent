@@ -37,6 +37,7 @@ from app.services.catalog_orders import (catalog_for, normalize_order, pending_c
                                          clarification as catalog_clarification)
 from app.services.faq_grounding import (NEEDS_LIVE_STATUS, NEEDS_REFERENCE, faq_question_needs_reference, is_semantic_search,
                                         previous_faq_guest_message, resolve_semantic_faq, restore_grounded_faq)
+from app.services.knowledge_answers import is_rag_search, resolve_rag_faq, restore_rag_faq
 from app.services.input_understanding import (
     understanding_turn, understanding_enabled, record_scope_action, semantic_action, semantic_action_offering, understand_order,
     order_understanding_issue, order_understanding_failed,
@@ -963,6 +964,7 @@ def _faq_knowledge_lookup_plan(
             "arguments": {
                 "offeringCode": "FAQ",
                 "query": question,
+                **({"previousQuestion": previous.text.strip()[-600:]} if previous and previous.text.strip() else {}),
                 "semantic": True,
                 "limit": 10,
             },
@@ -1789,18 +1791,20 @@ def _faq_service_start_plan(
     if not question:
         return None
 
-    semantic = is_semantic_search(search_result)
+    rag = is_rag_search(search_result)
+    semantic = rag or is_semantic_search(search_result)
     if not semantic and faq_question_needs_reference(question):
         return _faq_reference_clarification(request, question, started_at)
     grounding, usage = None, None
     stale_source = _has_stale_faq_source(request)
     if semantic and not stale_source:
-        grounding, usage = resolve_semantic_faq(request, search_result, started_at)
-        match = restore_grounded_faq(request, search_result, grounding)
+        resolve = resolve_rag_faq if rag else resolve_semantic_faq
+        grounding, usage = resolve(request, search_result, started_at)
+        match = _restore_knowledge(request, search_result, grounding)
     else:
         match = None if stale_source else _exact_faq_match(search_result)
     if ((grounding or {}).get("status") == NEEDS_REFERENCE
-            or (match is None and faq_question_needs_reference(question))):
+            or (not rag and match is None and faq_question_needs_reference(question))):
         return _faq_reference_clarification(request, question, started_at, usage)
     service_input = {
         "question": question,
@@ -1812,6 +1816,8 @@ def _faq_service_start_plan(
             "knowledgeQuestion": str(match.get("question") or question).strip(),
             "knowledgeItemId": str(match.get("catalogItemId") or "").strip(),
         })
+        if match.get("knowledgeSourceIds"):
+            service_input["knowledgeSourceIds"] = match["knowledgeSourceIds"]
 
     summary = (_faq_capture_summary(question, grounding) if semantic else _capture_summary(
         request, "FAQ", {"question": question}, False))
@@ -1847,12 +1853,17 @@ def _has_stale_faq_source(request):
                for result in request.previousToolResults)
 
 
+def _restore_knowledge(request, search, snapshot):
+    restore = restore_rag_faq if is_rag_search(search) else restore_grounded_faq
+    return restore(request, search, snapshot)
+
+
 def _is_verified_faq_response(request, response):
     search = _successful_faq_search_result(request)
     operation = _successful_faq_start_result(request)
-    if not is_semantic_search(search) or operation is None or len(response.messages) != 1:
+    if not (is_rag_search(search) or is_semantic_search(search)) or operation is None or len(response.messages) != 1:
         return False
-    match = restore_grounded_faq(request, search, _latest_capture_state(request).get("faqGrounding"))
+    match = _restore_knowledge(request, search, _latest_capture_state(request).get("faqGrounding"))
     message = response.messages[0]
     # The checked guest-language answer must not be rewritten by presentation localization.
     return (match is not None and message.purpose == "ANSWER" and message.interaction is None
@@ -1870,8 +1881,8 @@ def _faq_started_response_plan(
         return None
 
     operation_id = str(operation.get("operationId") or "").strip()
-    semantic = is_semantic_search(search_result)
-    match = (restore_grounded_faq(request, search_result, _latest_capture_state(request).get("faqGrounding"))
+    semantic = is_rag_search(search_result) or is_semantic_search(search_result)
+    match = (_restore_knowledge(request, search_result, _latest_capture_state(request).get("faqGrounding"))
              if semantic else _exact_faq_match(search_result))
     if _has_stale_faq_source(request):
         match = None
