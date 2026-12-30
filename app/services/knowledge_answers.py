@@ -7,6 +7,7 @@ import json
 import logging
 import re
 import time
+import unicodedata
 from typing import Literal
 from uuid import UUID
 
@@ -249,6 +250,34 @@ def _facts(text):
     return _literals(re.sub(r"(?<=\d)-(?=\d)", " ", text))
 
 
+def _single_rate(line):
+    # Recognize simple, labelled price rows only. Leave prose, dates and
+    # multi-column rows to the semantic check. Preserve printed separators.
+    if not (any(unicodedata.category(c) == "Sc" for c in line) or
+            re.search(r"(?:\b[A-Z]{3}\s*\d|\d\s*[A-Z]{3}\b)", line)):
+        return None
+    values = _literals(line)
+    return next(iter(values)) if len(values) == 1 else None
+
+
+def _mixed_rate_condition(answer, documents):
+    """Catch a quantity interval taken from the next price row in a flat list."""
+    facts = _facts(answer)
+    if len(facts) < 3:
+        return False
+    for document in documents:
+        rows = _source_lines(document["text"])
+        for n, row in rows.items():
+            bounds = re.match(r"^\(\s*(\d+)\s*[-–—]\s*(\d+)\b", row)
+            if n < 3 or not bounds or not set(bounds.groups()) <= facts:
+                continue
+            earlier = _single_rate(rows[n - 2])
+            parent = _single_rate(rows[n - 1])
+            if earlier and parent and earlier in facts and parent not in facts and earlier not in bounds.groups():
+                return True
+    return False
+
+
 def _result(status, ids=None, reason=None):
     return {"status": status, "answer": "", "sourceIds": ids or [], "decisionReason": reason or status}
 
@@ -294,6 +323,17 @@ def _evaluate(context, sources, reference, started_at, usage, repair=False):
         return _result("AMBIGUOUS", ids, "SELECTION_CONFIDENCE")
     if len(ids) != 1 and sources[ids[0]]["kind"] == "FAQ":
         return _result("AMBIGUOUS", ids, "MULTIPLE_FAQ")
+    def reselect(instruction):
+        # Regenerate once with the original evidence only. An earlier draft,
+        # including any unsupported price, is never an input to the next check.
+        retry = dict(context, citationCorrection=instruction)
+        return _evaluate(retry, sources, reference, started_at, usage, repair=True)
+
+    if _mixed_rate_condition(answer, (sources[sid] for sid in ids)):
+        if not repair:
+            return reselect("Do not attach a parenthetical range under a different rate to the "
+                            "requested price. Cite the exact rate row. Withhold if scope is unclear.")
+        return _result("AMBIGUOUS", ids, "MIXED_RATE_CONDITION")
     evidence = " ".join(c["quote"] for c in excerpts)
     missing = _facts(answer) - _facts(evidence)
     if missing:
@@ -301,19 +341,16 @@ def _evaluate(context, sources, reference, started_at, usage, repair=False):
         # quoted group tier or a descriptor elsewhere on this same page. Never
         # add the missing number to a quote or accept a previous draft as proof.
         guest = _facts(context["question"]) | _facts(previous)
-        if (not repair and missing <= guest and all(n.isdecimal() for n in missing)
-                and (missing <= _facts(" ".join(sources[sid]["text"] for sid in ids))
-                     or re.search(r"\d\s*[-–—]\s*\d", evidence))):
-            retry = dict(context, citationCorrection=(
-                "A number from the guest was absent from the cited lines. Answer with the printed "
-                "tier and range only, omitting the guest quantity. For a numeric service name "
-                "include its identifying line too. Check all sources again. Abstain if unsupported."))
-            return _evaluate(retry, sources, reference, started_at, usage, repair=True)
+        if (not repair and all(n.isdecimal() for n in missing)
+                and missing <= guest | _facts(" ".join(sources[sid]["text"] for sid in ids))):
+            return reselect("A number was absent from the cited lines. Use the printed wording, "
+                            "omitting guest quantities and nonessential numeric labels. Include "
+                            "the identifying lines for any numeric name or address. Check all "
+                            "sources again. Abstain if unsupported.")
         return _result("AMBIGUOUS", ids, "UNSUPPORTED_LITERAL")
 
-    context["citations"] = excerpts
-    context["proposedAnswer"] = answer
-    check = _call(_VERIFY + json.dumps(context, ensure_ascii=False), "V2_KNOWLEDGE_VERIFICATION",
+    verification = dict(context, citations=excerpts, proposedAnswer=answer)
+    check = _call(_VERIFY + json.dumps(verification, ensure_ascii=False), "V2_KNOWLEDGE_VERIFICATION",
                   Verification, started_at, usage)
     if not check.noConflictingSources or check.conflictingSources:
         keys = list(sources)
@@ -321,6 +358,9 @@ def _evaluate(context, sources, reference, started_at, usage, repair=False):
         return _result("CONFLICT", list(dict.fromkeys(ids + conflicts)), "VERIFIER_CONFLICT")
     failed = [name for name, passed in check.model_dump(exclude={"confidence", "conflictingSources"}).items()
               if not passed]
+    if not repair and failed == ["correctLanguage"] and check.confidence >= 0.95:
+        return reselect("Use targetLanguage for both answer and helpOffer, even for a translated "
+                        "source. Keep proper names and numeric formats. Recheck all facts.")
     if failed or check.confidence < 0.95:
         return _result("AMBIGUOUS", ids, "VERIFIER_" + (",".join(failed) or "CONFIDENCE"))
     return {"status": "ANSWERABLE", "answer": answer, "sourceIds": ids,
