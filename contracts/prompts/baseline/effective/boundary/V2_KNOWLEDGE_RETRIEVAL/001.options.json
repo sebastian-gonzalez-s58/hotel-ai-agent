@@ -5,11 +5,14 @@
       "Citation": {
         "additionalProperties": false,
         "properties": {
-          "quote": {
-            "maxLength": 600,
-            "minLength": 1,
-            "title": "Quote",
-            "type": "string"
+          "lines": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "title": "Lines",
+            "type": "array"
           },
           "source": {
             "minimum": 1,
@@ -19,7 +22,7 @@
         },
         "required": [
           "source",
-          "quote"
+          "lines"
         ],
         "title": "Citation",
         "type": "object"
