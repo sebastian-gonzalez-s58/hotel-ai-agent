@@ -91,15 +91,24 @@ anywhere in that range. This is a lookup. State the printed group rate and range
 restating the requested headcount. Do not compute totals, extend ranges or infer capacity.
 """
 
+_COVERAGE = """A fact absent from ALL relevant sections is NO_MATCH, not a
+reason to ask for details that would not help."""
+_RATE_COVERAGE = """For a price question separate two facts: the listed rate for the
+requested option, and whether it is per person. When the rate is explicit but its unit
+is not specified, the complete answer is the published rate plus a clear statement that
+it is unknown whether this is per person. Choose ANSWERABLE for that supported pair.
+Choose NO_MATCH if there is no price for the requested option or another required fact
+is absent. Never infer a unit from participation, shared use or a different charge.
+For a non-financial request require all facts as usual."""
+
 _SELECT = _POLICY + """
 Identify the full subject before deciding. Use the named section for a service, not a
 generic mention in another section. A continuation can change modality, party size,
 or the requested detail while keeping the previous service. Prefer NEEDS_LIVE_STATUS
-for live requests. A fact absent from ALL relevant sections is NO_MATCH, not a
-reason to ask for details that would not help.
+for live requests. {coverage}
 Choose exactly one status. NEEDS_CLARIFICATION if the guest must specify a subject or
 modality, NEEDS_LIVE_STATUS for actual current status or availability, CONFLICT if the
-requested fact has incompatible evidence, NO_MATCH if missing even part of the answer,
+requested fact has incompatible evidence, NO_MATCH {missing},
 AMBIGUOUS for uncertain interpretation, ANSWERABLE only if fully supported.
 For CONFLICT cite both sides if available. For ANSWERABLE cite every necessary source.
 Each source has a map of numbered lines. Cite the source number and line numbers with
@@ -497,7 +506,10 @@ def _second_reading(context, sources, first):
                       "then a parenthesized range, that range applies ONLY to B. For A or a "
                       "supplement state only the amount and currency, without any range or headcount. "
                       "Cite only the requested row. Use no numbers in the help offer.")
-    elif reason == "UNVERIFIED_BASIS":
+    elif reason == "UNVERIFIED_BASIS" or (
+            reason in ("SELECTION_NO_MATCH", "SELECTION_AMBIGUOUS")
+            and _PER_PERSON.search(context["question"])
+            and any(_single_rate(line) for s in indexed for line in s["lines"].values())):
         correction = ("Recheck the requested unit of charge against the exact rate row. If absent, "
                       "state the published price and explicitly say the information does not specify "
                       "whether it is charged on that basis. Do not calculate or infer an amount.")
@@ -510,7 +522,7 @@ def _second_reading(context, sources, first):
     elif reason == "MISSING_CITATION_OR_ANSWER" and context["previousQuestion"]:
         correction = ("Resolve the subject from the previous question. Answer the new question only. "
                       "Cite the exact requested detail and its service. Return a separate help offer.")
-    elif reason == "VERIFIER_naturalAndNonredundant":
+    elif reason in ("VERIFIER_naturalAndNonredundant", "VERIFIER_hasBriefHelpOffer"):
         correction = ("Give the requested details once, in one concise natural answer. "
                       "Keep the help offer brief, distinct from the answer and in the same language.")
     elif reason == "RECHECK_NUMBER":
@@ -554,7 +566,7 @@ def _second_reading(context, sources, first):
     else:
         return None
     navigation = _navigation(indexed, context["question"])
-    if reason in ("SELECTION_AMBIGUOUS", "SELECTION_NO_MATCH"):
+    if reason in ("SELECTION_AMBIGUOUS", "SELECTION_NO_MATCH") and not _PER_PERSON.search(context["question"]):
         languages = {_language(s["language"]) for s in indexed if s["kind"] == "DOCUMENT"}
         cross_language = (_language(context["targetLanguage"]) not in languages and
                           any(row["numericLines"] for row in navigation))
@@ -644,7 +656,8 @@ Distinguish numbers identifying a product from the party size. Use the matching 
 and include the relevant size line in citations. At either endpoint of a printed tier
 give just its listed price and inclusive range in the answer. Preserve all separators.
 """
-    if _PER_PERSON.search(context["question"]):
+    asks_unit = bool(_PER_PERSON.search(context["question"]))
+    if asks_unit:
         guidance += """
 The question includes a per-person expression. If this asks about a price, check the unit
 in the exact rate row. Do not infer it from a shared service or an extra-person supplement.
@@ -673,7 +686,9 @@ the range qualifies only the private price. Shared is a modality, not a unit.
 """
     indexed = context["sources"]
     previous = context["previousQuestion"]
-    proposed = _call(_SELECT + guidance + json.dumps(context, ensure_ascii=False), "V2_KNOWLEDGE_RETRIEVAL",
+    select = _SELECT.format(coverage=_RATE_COVERAGE if asks_unit else _COVERAGE,
+                            missing="as defined above" if asks_unit else "if missing even part of the answer")
+    proposed = _call(select + guidance + json.dumps(context, ensure_ascii=False), "V2_KNOWLEDGE_RETRIEVAL",
                      Selection, started_at, usage)
     if proposed.status not in ("ANSWERABLE", "CONFLICT"):
         return _result(proposed.status, reason="SELECTION_" + proposed.status)

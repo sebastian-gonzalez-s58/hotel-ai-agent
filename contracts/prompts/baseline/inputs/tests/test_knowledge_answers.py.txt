@@ -87,6 +87,23 @@ class KnowledgeTests(unittest.TestCase):
                 model.side_effect = [reply(bare), verified(unitBasis=basis, basisQuote=quote)] * 2
                 self.assertFalse(answer_knowledge(search, "es", previous)["answer"])
 
+    def test_missing_basis_is_not_missing_rate_but_unknown_price_still_withheld(self, model):
+        search = workshop_search()
+        search["query"] = "What is the shared price per guest?"
+        caveat = "It does not say whether this is per guest"
+        supported = workshop_answer(answer="The group class is listed at 25 EUR. " + caveat + ". Need help?",
+                                    citations=[{"source": 3, "lines": [1]}])
+        model.side_effect = [proposal(status="NO_MATCH"), supported,
+                             verified(unitBasis="UNSPECIFIED_DISCLOSED", basisQuote=caveat)]
+        response = answer_knowledge(search, "en", "How long is pottery?")
+        self.assertIn(caveat, response["answer"])
+        for call in model.call_args_list[:2]:
+            self.assertNotIn("if missing even part", call.args[0])
+            self.assertIn("published rate plus", call.args[0])
+        search["query"] = "How much per guest for a taxi?"
+        model.side_effect = [proposal(status="NO_MATCH")] * 2
+        self.assertEqual(answer_knowledge(search, "en")["status"], "NO_MATCH")
+
     def test_printed_unit_is_retained_and_nonfinancial_limits_are_unaffected(self, model):
         search = rag_search("Quel est le tarif de location par personne ?")
         tariff = "Location 16 EUR par personne"
