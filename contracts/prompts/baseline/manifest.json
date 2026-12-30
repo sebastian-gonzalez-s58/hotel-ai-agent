@@ -802,6 +802,7 @@
       "coverage_note": "The import unit suite covers staff proposals. Guest ordering and booking replays check isolation from unpublished catalog rows.",
       "effective_globs": [
         "sources/app/services/catalog_import.py.txt",
+        "sources/app/services/document_faq_drafts.py.txt",
         "sources/app/services/catalog_urls.py.txt",
         "sources/app/services/catalog_browser.py.txt"
       ],
@@ -814,6 +815,7 @@
       ],
       "sources": [
         "app/services/catalog_import.py",
+        "app/services/document_faq_drafts.py",
         "app/services/catalog_urls.py",
         "app/services/catalog_browser.py"
       ],

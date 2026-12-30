@@ -57,6 +57,11 @@ time and conditions. A hotel's own policies, third-party activities, different p
 private vs shared, per-group vs per-person rates, weekdays and seasons are distinct.
 Use an approved FAQ first if sufficient. Only an explicit scoped exception resolves a
 real conflict. Compatible translations and details missing in one language are not conflicts.
+Match the complete product name and distinguishing attributes, allowing translated names
+and typos. A different variant described with overlapping words is a separate product.
+For a clear follow-up retain the previous subject, applying the new requested modality.
+Check the matching section in each language. A supported fact may appear in only one.
+If two sources truly disagree about the same fact and variant, never silently prefer one.
 Contradictions, including headings describing a different product in the body of a page,
 invalidate the affected claims, even if a number is printed there. They do not invalidate
 separate, undisputed facts on the same page. Never assign a general map, rate, service or
@@ -66,6 +71,9 @@ changes. It can establish scheduled times, prices and standing policies. Don't u
 knowledge, extrapolate, convert currencies, invent fees, infer an unlabeled price basis,
 confirm a booking, or promise availability. A flat rate explicitly covering a guest's group
 size may answer directly. Preserve currency, units, qualifiers, exceptions and negations.
+For a flat price with an explicit inclusive group range, the quoted group price applies
+anywhere in that range. This is a lookup. State the printed group rate and range without
+restating the requested headcount. Do not compute totals, extend ranges or infer capacity.
 """
 
 _SELECT = _POLICY + """
@@ -80,6 +88,14 @@ URL or filename alone does not prove a fact. Cite a single FAQ if it fully resol
 question. Use document excerpts when more evidence is necessary. Never cite irrelevant
 sources. Put an exact guest phrase identifying the subject in subjectEvidence, from
 previousQuestion for a pronoun-only or vague follow-up.
+Before returning, check EACH number in the reply against your literal quotes, including
+numbers in names, sizes, time formats and conditions. Use multiple separate quotes from
+the same source when the product identifier or size is in a different paragraph from
+the price or hours. Copy each exactly, including punctuation. Quote the price AND its
+applicable group range together. Avoid gratuitous numbers: omit the guest's quantities,
+time offsets, product dimensions or other numeric labels when the reference is clear.
+Answer with the supported rule or applicable tier itself. Never invent or spell out an
+unsupported number to bypass this check. Include every essential distinction.
 For ANSWERABLE write a concise reply entirely in targetLanguage, answering the exact
 question. Preserve numeric literals (including currency and time formats) as printed
 in the quotes. Include prices when requested and supported. Never repeat unsupported
