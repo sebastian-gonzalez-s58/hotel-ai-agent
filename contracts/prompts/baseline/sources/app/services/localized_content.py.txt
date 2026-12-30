@@ -223,7 +223,9 @@ def catalog_display_label(request, label):
 def localize_response(request, response, started_at):
     if not response.messages:
         return response
+    from app.core.config import settings
     locale = request.guest.preferredLanguage
+    hotel = " ".join(request.hotel.name.split()) if settings.service_menu_hotel_header else None
     approved = _approved_display_variants(request, locale)
     result = response.model_copy(deep=True)
     offering_names = {f"offering:{offering.offeringCode}": offering.name for offering in request.availableOfferings}
@@ -233,7 +235,8 @@ def localize_response(request, response, started_at):
         if message.interaction:
             interaction = message.interaction
             slots.append((interaction, "body", 1024))
-            if interaction.title:
+            # A configured hotel name is a proper name, even in a translated menu.
+            if interaction.title and interaction.title != hotel:
                 slots.append((interaction, "title", 60))
             if interaction.buttonText:
                 slots.append((interaction, "buttonText", 20))
@@ -268,7 +271,6 @@ def localize_response(request, response, started_at):
         if isinstance(tool.result, dict) and isinstance(tool.result.get("referenceCode"), str):
             protected.append(tool.result["referenceCode"])
     try:
-        from app.core.config import settings
         remaining = (settings.request_timeout_seconds - (time.perf_counter() - started_at)
                      - settings.telemetry_timeout_seconds - 1)
         if remaining < 0.5:
