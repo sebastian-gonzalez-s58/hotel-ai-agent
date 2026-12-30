@@ -1,8 +1,8 @@
 {
   "version": 1,
-  "baseline_index_sha256": "851ce6dbb7bb2438b5e05a1bebd4e5d3dabc79a5c02fbf5cb9f7cb5e9e16f984",
-  "evidence": "docs/guest-order-title-review.md",
+  "baseline_index_sha256": "a4865d9fc0ec43f738d8881d421141015b62851a4318f44f87ed09b0af9af7c1",
+  "evidence": "docs/service-menu-header.md",
   "human_approval": false,
   "reviewer": "Codex implementation review",
-  "reason": "Show the current offering name in guest order links and status messages."
+  "reason": "Use the hotel name as a service menu header when enabled."
 }
