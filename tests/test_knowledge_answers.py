@@ -124,7 +124,7 @@ class KnowledgeTests(unittest.TestCase):
         for call in model.call_args_list:
             self.assertIn(previous, call.args[0])
         model.side_effect = [proposal(answer=answer.replace("25,50", "60"), subjectEvidence="clase de cerámica",
-                                      citations=[{"source": 2, "lines": [1, 2]}])]
+                                      citations=[{"source": 2, "lines": [1, 2]}])] * 2
         self.assertEqual(answer_knowledge(search, "es", previous)["status"], "AMBIGUOUS")
 
     def test_flat_rate_can_use_quoted_range_without_repeating_unquoted_headcount(self, model):
@@ -158,6 +158,34 @@ class KnowledgeTests(unittest.TestCase):
         model.side_effect = [proposal(helpOffer="Need a $999 deal?")]
         self.assertFalse(answer_knowledge(rag_search(), "en")["answer"])
         self.assertEqual(model.call_count, 2)
+
+    def test_do_not_assign_private_range_to_adjacent_workshop_rate(self, model):
+        search = rag_search("Quel est le tarif collectif de l'atelier ?")
+        search["documents"][0].update(title="Atelier de cuisine", language="fr",
+                                      text="Collectif 25 EUR\nPrivé 140 EUR\n(1–6 participants)")
+        mixed = proposal(answer="En collectif, 25 EUR pour 1 à 6 participants. Autre question ?",
+                         citations=[{"source": 2, "lines": [1, 2, 3]}])
+        model.side_effect = [mixed, mixed]
+        self.assertEqual(answer_knowledge(search, "fr")["decisionReason"], "MIXED_RATE_CONDITION")
+        self.assertEqual(model.call_count, 2)
+        fixed = "Le tarif collectif est de 25 EUR. Autre question ?"
+        model.side_effect = [mixed, proposal(answer=fixed), verified()]
+        self.assertEqual(answer_knowledge(search, "fr")["answer"], fixed)
+        self.assertNotIn("pour 1 à 6 participants", model.call_args.args[0])
+        private = "Le tarif privé est de 140 EUR pour 1 à 6 participants. Autre question ?"
+        search["query"] = "Quel est le tarif privé ?"
+        model.side_effect = [proposal(answer=private, citations=[{"source": 2, "lines": [2, 3]}]), verified()]
+        self.assertEqual(answer_knowledge(search, "fr")["answer"], private)
+
+    def test_language_reselection_is_also_verified_without_previous_draft(self, model):
+        search = rag_search()
+        spanish = "La tarifa es de $1,500 MXN por grupo de 1 a 4. ¿Te ayudo en algo más?"
+        model.side_effect = [proposal(answer=spanish), verified(correctLanguage=False, confidence=0.99),
+                             proposal(), verified()]
+        self.assertEqual(answer_knowledge(search, "en")["answer"], REPLY)
+        self.assertEqual(model.call_count, 4)
+        self.assertNotIn("La tarifa es", model.call_args_list[2].args[0])
+        self.assertNotIn("proposedAnswer", model.call_args_list[2].args[0])
 
     def test_multiple_claims_include_all_sources_and_competing_revisions(self, model):
         search = rag_search("What does a private boat cost? When does the pool close?")
@@ -193,7 +221,7 @@ class KnowledgeTests(unittest.TestCase):
             search = rag_search("I thought the private boat was $150, is that right?")
             self.assertEqual(answer_knowledge(search, "en")["status"], "AMBIGUOUS")
         for field in verification():
-            model.side_effect = [proposal(), verified(**{field: 0.91 if field == "confidence" else False})]
+            model.side_effect = [proposal(), verified(**{field: 0.91 if field == "confidence" else False})] * 2
             response = plan_v2_turn(request_for(rag_search()))
             self.assertEqual(response.toolCalls[0].arguments["input"]["resolutionMode"], "HUMAN_REQUIRED")
 
