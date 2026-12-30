@@ -1,8 +1,8 @@
 {
   "version": 1,
-  "baseline_index_sha256": "0c178f3f1f0cac567e66629b34e5c4b8bb51ccac2d1b77c7ced065e950aeece9",
-  "evidence": "docs/service-transition-review.md",
+  "baseline_index_sha256": "92c98e61cff7911e4f65fd986e8aa3a7a70ea11dde8618045af5d5dbeb359e4f",
+  "evidence": "docs/guest-order-title-review.md",
   "human_approval": false,
   "reviewer": "Codex implementation review",
-  "reason": "Route replies to a matching pending service or handle explicit new requests independently."
+  "reason": "Show the current offering name in guest order links and status messages."
 }
