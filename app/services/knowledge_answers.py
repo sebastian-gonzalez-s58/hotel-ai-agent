@@ -76,10 +76,8 @@ separate, undisputed facts on the same page. Never assign a general map, rate, s
 policy to a particular option without evidence explicitly tying them together.
 RepeatedProse marks descriptive lines shared under different headings. An inconsistent
 copy in another section does not invalidate a correctly titled and described one.
-When asked to confirm an identity, feature or duration ONLY asserted by a copied
-description under a mismatched heading, choose CONFLICT. Check the equivalent table
-in other languages. Never equate separate offers on the strength of duplicated prose.
-Different price tables for those offers are strong evidence they are distinct.
+When comparing named options, a difference in their features or rates answers the
+comparison. It is not a conflict. Check each option independently against its own title.
 For example, if a Basic section repeats the Premium description, never use Basic rates
 for Premium, nor reject a consistent Premium section because of the copied sentence.
 If two sections could answer a broad question differently, ask for clarification.
@@ -601,7 +599,9 @@ def _parallel_sections(indexed, sources, ids):
         symbols = tuple(ch for ch in table if unicodedata.category(ch) == "Sc")
         units = tuple(re.findall(r"\d[ \t]*([A-Z]{3})\b|\b([A-Z]{3})[ \t]*\d", table))
         boundaries = tuple(re.findall(r"\b(\d+)\s*[-–—]\s*(\d+)\b", table))
-        times = tuple(_clock_key(t) for t in re.findall(_CLOCK, table))
+        # Reading a two-dimensional table by rows or by columns changes
+        # traversal order. The verifier still has to check the actual labels.
+        times = tuple(sorted(_clock_key(t) for t in re.findall(_CLOCK, table)))
         groups.setdefault((symbols, units, amounts, boundaries, times), []).append(row)
     if any(len({_language(r["language"]) for r in rows}) < 2 for rows in groups.values()):
         return []
@@ -743,7 +743,15 @@ def _decision(search, language, previous, started_at, usage):
         overlap = _overlapping_sections(indexed, previous)
     if overlap:
         context["overlappingSections"] = overlap
-    first = _evaluate(context, sources, reference, started_at, usage)
+    attempt = time.perf_counter()
+    try:
+        first = _evaluate(context, sources, reference, started_at, usage)
+    except AgentTimeoutError:
+        # A slow read may have used only half the request budget. Allow one
+        # complete, independently verified attempt, never a partial draft.
+        if time.perf_counter() - attempt < 2 or _timeout(started_at) < 8:
+            raise
+        return _evaluate(context, sources, reference, started_at, usage)
     if first["status"] in ("ANSWERABLE", NEEDS_REFERENCE, "NEEDS_LIVE_STATUS"):
         return first
     # No loop. A second reading never sees the previous draft or loses competing sources.
@@ -783,10 +791,25 @@ repeating the name or choose CONFLICT if the name itself is what the guest asks.
 """
     if any(s.get("possibleMismatchedLines") for s in context["sources"]):
         guidance += """
-possibleMismatchedLines marks copied prose mentioning a different heading. When the
-guest asks if two services are really the same or about a property described only
-in such a line, check both services separately. Do not transfer identity, duration
-or other attributes across headings. Give independent table data if undisputed.
+possibleMismatchedLines marks copied prose naming a different service. Never cite
+those lines as proof. If that is the only support for the requested fact, or the
+guest asks about the apparent mix-up itself, choose CONFLICT. A consistent original
+under the matching title remains valid, as do separate prices and hours. Cite ONLY
+the lines proving the requested fact, even if two services share the same prose.
+"""
+    if context["previousQuestion"]:
+        guidance += """
+Keep all relevant options from the previous question. When two clearly named
+alternatives have different prices, give each rate under its own title if the
+guest has not chosen between them. Only disagreement about the SAME option
+and conditions constitutes a conflict.
+"""
+    if (_EXTRA_PERSON.search(context["question"]) or _PER_PERSON.search(context["question"])
+            or re.search(r"\b(?:mais uma pessoa|otra persona|another person|additional guest)\b",
+                         context["question"], re.I)):
+        guidance += """
+For a surcharge per additional participant, give just the supplemental amount with
+its explicit unit. Omit the base party range and do not add a caveat about a different rate.
 """
     words = _title_tokens(context["question"])
     for source in context["sources"]:
@@ -879,6 +902,31 @@ the range qualifies only the private price. Shared is a modality, not a unit.
     if len(ids) != 1 and sources[ids[0]]["kind"] == "FAQ":
         return _result("AMBIGUOUS", ids, "MULTIPLE_FAQ")
 
+    # Exclude the disputed claim, not the entire section. Rebuild contiguous
+    # quotes using the original line numbers. All sources remain visible to
+    # the verifier for conflict detection, even the excluded lines.
+    if any(set(c["lines"]) & set(indexed[c["source"] - 1].get("possibleMismatchedLines", ()))
+           for c in excerpts):
+        safe = []
+        for citation in proposed.citations:
+            excluded = indexed[citation.source - 1].get("possibleMismatchedLines", ())
+            lines = [n for n in citation.lines if n not in excluded]
+            if lines:
+                safe.append(Citation(source=citation.source, lines=lines))
+        remaining, clean = _resolve_citations(sources, indexed, safe)
+        # A conflicting description may never be used to infer identity.
+        # Retain only independent, explicitly supported numeric facts.
+        if (not remaining or not _facts(body) or not _facts(body) <= _facts(" ".join(c["quote"] for c in clean))
+                or any(sources[sid]["kind"] != "DOCUMENT" for sid in remaining)
+                or any(set(c["lines"]) & set(indexed[c["source"] - 1].get("possibleMismatchedLines", ()))
+                       for c in clean)):
+            return _result("CONFLICT", ids, "DISPUTED_DESCRIPTION")
+        ids, excerpts = remaining, clean
+        guidance += """
+Some citations were rejected as copied text. Recheck that only the remaining quotes
+independently prove the entire answer for the exact subject, not a similar service.
+A shared number or the rejected description cannot establish identity or duration.
+"""
     overlaps = context.get("overlappingSections")
     if overlaps and _facts(answer):
         mentioned = overlaps["otherDescriptions"]
@@ -892,9 +940,6 @@ the range qualifies only the private price. Shared is a modality, not a unit.
         return _result("AMBIGUOUS", ids, "MERGED_TIME_COLUMNS")
     if _disputed_name(body, context, excerpts):
         return _result("AMBIGUOUS", ids, "DISPUTED_NAME")
-    if any(set(c["lines"]) & set(indexed[c["source"] - 1].get("possibleMismatchedLines", ()))
-           for c in excerpts):
-        return _result("CONFLICT", ids, "DISPUTED_DESCRIPTION")
     if _mixed_rate_condition(answer, (sources[sid] for sid in ids)):
         return _result("AMBIGUOUS", ids, "MIXED_RATE_CONDITION")
     evidence = " ".join(c["quote"] for c in excerpts)

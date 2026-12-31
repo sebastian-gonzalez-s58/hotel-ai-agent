@@ -20,10 +20,8 @@ separate, undisputed facts on the same page. Never assign a general map, rate, s
 policy to a particular option without evidence explicitly tying them together.
 RepeatedProse marks descriptive lines shared under different headings. An inconsistent
 copy in another section does not invalidate a correctly titled and described one.
-When asked to confirm an identity, feature or duration ONLY asserted by a copied
-description under a mismatched heading, choose CONFLICT. Check the equivalent table
-in other languages. Never equate separate offers on the strength of duplicated prose.
-Different price tables for those offers are strong evidence they are distinct.
+When comparing named options, a difference in their features or rates answers the
+comparison. It is not a conflict. Check each option independently against its own title.
 For example, if a Basic section repeats the Premium description, never use Basic rates
 for Premium, nor reject a consistent Premium section because of the copied sentence.
 If two sections could answer a broad question differently, ask for clarification.

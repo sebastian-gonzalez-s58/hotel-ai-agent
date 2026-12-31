@@ -97,8 +97,25 @@ class KnowledgeTests(unittest.TestCase):
         self.assertEqual(answer_knowledge(search, "en")["status"], "CONFLICT")
         search["query"] = "What is the price of weaving?"
         model.side_effect = [workshop_answer(answer="It costs 70 EUR. Need details?",
-                                             citations=[{"source": 2, "lines": [2]}]), verified()]
+                                             citations=[{"source": 2, "lines": [1, 2]}]), verified()]
         self.assertEqual(answer_knowledge(search, "en")["status"], "ANSWERABLE")
+        claims = json.loads(model.call_args.args[0].splitlines()[-1])
+        self.assertEqual([c["quote"] for c in claims["citations"]], ["Course 70 EUR"])
+        self.assertIn(shared, model.call_args.args[0])
+        model.side_effect = [workshop_answer(answer="The workshop lasts 90 minutes. More help?",
+                                             citations=[{"source": 2, "lines": [1, 2]}])]
+        self.assertFalse(answer_knowledge(search, "en")["answer"])
+
+    def test_slow_model_attempt_is_bounded_and_still_requires_verification(self, model):
+        with patch("app.services.knowledge_answers._timeout", return_value=9), \
+             patch("app.services.faq_grounding._timeout", return_value=9), \
+             patch("app.services.knowledge_answers.time") as clock:
+            clock.perf_counter.side_effect = [0, 9, 9, 18]
+            model.side_effect = [AgentTimeoutError("slow"), workshop_answer(), verified()]
+            self.assertEqual(answer_knowledge(workshop_search(), "en", started_at=0)["answer"], WORKSHOP)
+            model.side_effect = [AgentTimeoutError("slow"), AgentTimeoutError("slow")]
+            self.assertFalse(answer_knowledge(workshop_search(), "en", started_at=9)["answer"])
+        self.assertEqual(model.call_count, 5)
 
     def test_near_identical_names_do_not_get_silently_autocorrected(self, model):
         search = workshop_search()
