@@ -287,8 +287,7 @@ def _mark_layout(indexed):
         lines = row["lines"]
         for n in row.get("repeatedProse", ()):
             copies.setdefault(lines[n].casefold(), []).append((row, n))
-        prices = tuple(value for line in lines.values() if len(line) <= 120
-                       and (value := _single_rate(_labelled_rate(line))))
+        prices = tuple(value for line in lines.values() if len(line) <= 120 for value in _row_rates(line))
         if len(set(prices)) >= 2:
             tables.setdefault(prices, []).append(row)
         columns = []
@@ -418,6 +417,13 @@ def _labelled_rate(line):
     return _TIER_PREFIX.sub("", line)
 
 
+def _row_rates(line):
+    """Compare a base + group interval + extra whether on one or two lines."""
+    bounds = _PARTY_RANGE.search(line)
+    parts = (line[:bounds.start()], line[bounds.end():]) if bounds else (line,)
+    return [rate for part in parts if (rate := _single_rate(part))]
+
+
 _EXTRA_PERSON = re.compile(
     r"\b(?:(?:persona|hu[eé]sped|invitad[oa]|participante|pessoa|personne|ospite|person|guest|participant)"
     r"\s+(?:extra|adicional|adicionales|supplémentaire|aggiuntiv[oa])|"
@@ -456,12 +462,30 @@ def _mixed_rate_condition(answer, documents):
             # heading. It never qualifies the next or the previous amount.
             base = n - 1 if _tier_prefix(row) else n
             parent = _single_rate(rows.get(base, "") if base < n else row[:bounds.start()])
-            if not parent or parent in facts:
+            if not parent:
                 continue
             neighbours = [rows.get(base - 1, ""), row[bounds.end():], rows.get(n + 1, "")]
-            if any(price in facts and price not in bounds.groups()
-                   for value in neighbours if (price := _single_rate(value))):
+            other = {price for value in neighbours if (price := _single_rate(value))
+                     and price != parent and price in facts and price not in bounds.groups()}
+            if not other:
+                continue
+            if parent not in facts:
                 return True
+            # A correct base price elsewhere in the answer cannot justify
+            # moving its range onto another charge. Keep decimal points intact.
+            interval = re.compile(rf"(?<!\d){bounds[1]}\s*(?:[-–—]|[^\W\d_]{{1,8}})\s*{bounds[2]}(?!\d)")
+            for clause in re.split(r"[!?。！？;\n]|\.(?=\s|$)", answer):
+                match = interval.search(clause)
+                if not match or not other.intersection(_facts(clause)):
+                    continue
+                if parent not in _facts(clause):
+                    return True
+                # "Base X, extra Y for groups A-B" is ambiguous even within
+                # the same sentence. Require a fresh, single-rate answer.
+                before = [value for value in re.findall(r"\d+(?:[.,]\d+)*", clause[:match.start()])
+                          if value == parent or value in other]
+                if parent in before and before[-1] != parent:
+                    return True
     return False
 
 
@@ -630,7 +654,7 @@ def _parallel_sections(indexed, sources, ids):
         if row["kind"] != "DOCUMENT" or not row["language"]:
             return []
         lines = [line for line in row["lines"].values() if len(line) <= 120]
-        amounts = tuple(value for line in lines if (value := _single_rate(_labelled_rate(line))))
+        amounts = tuple(value for line in lines for value in _row_rates(line))
         if len(set(amounts)) < 2:
             return []
         # Disagreement in amounts, units, time-of-day or tier boundaries must
@@ -658,8 +682,7 @@ def _covers_sections(answer, indexed, groups, citations):
             lines = indexed[n - 1]["lines"].values()
             values = set()
             for line in lines:
-                if rate := _single_rate(_labelled_rate(line)):
-                    values.add(rate)
+                values.update(_row_rates(line))
                 values.update(re.findall(r"\b\d{1,2}:\d{2}\b", line))
             common.intersection_update(values)
         if not any(c["source"] in group and common & _facts(c["quote"]) for c in citations):

@@ -262,6 +262,30 @@ class KnowledgeTests(unittest.TestCase):
                              verified()]
         self.assertIn("40 EUR", answer_knowledge(search, "en", previous)["answer"])
 
+    def test_base_price_elsewhere_does_not_validate_a_misplaced_supplement_range(self, model):
+        search = rag_search("What does private pottery for four cost?")
+        search["documents"][0]["text"] = "Fees | Private | 120 EUR\nFees | Extra student | (1-4 people) | 15 EUR"
+        cite = [{"source": 2, "lines": [1, 2]}]
+        for text in ("Private pottery is 120 EUR. Extras are 15 EUR for 1-4 people. Need help?",
+                     "Private pottery is 120 EUR, extras cost 15 EUR for 1 to 4 people. Need help?"):
+            mixed = proposal(answer=text, citations=cite)
+            model.side_effect = [mixed, mixed]
+            self.assertEqual(answer_knowledge(search, "en")["decisionReason"], "MIXED_RATE_CONDITION")
+        fixed = "Private pottery costs 120 EUR for 1-4 people. Extra students pay 15 EUR. Need help?"
+        model.side_effect = [proposal(answer=fixed, citations=cite), verified()]
+        self.assertEqual(answer_knowledge(search, "en")["answer"], fixed)
+
+    def test_name_check_survives_a_wrapped_supplement_in_only_one_translation(self, model):
+        search = workshop_search()
+        search["query"] = "What is the price of Maison Florina?"
+        a,b = search["documents"]
+        a.update(title="Maison Florina", text="Private 120 EUR (1-4 people) Extra student 15 EUR")
+        b.update(title="Maison Floriana", text="Privada 120 EUR\nPrecios (1-4 personas) alumno extra 15 EUR")
+        wrong = workshop_answer(answer="Maison Floriana is 120 EUR. Need help?",
+                                citations=[{"source": 3, "lines": [1,2]}])
+        model.side_effect = [wrong, wrong]
+        self.assertEqual(answer_knowledge(search, "en")["decisionReason"], "DISPUTED_NAME")
+
     def test_other_product_mention_cannot_silently_substitute_for_a_named_section(self, model):
         search = workshop_search()
         search["documents"][0].update(
