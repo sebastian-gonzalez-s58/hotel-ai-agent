@@ -119,6 +119,43 @@ v2_router = APIRouter(
 
 from app.services.catalog_import import ImportRequest, analyze as analyze_catalog
 from app.services.catalog_images import download_image
+from app.services.knowledge_answers import answer_knowledge, is_rag_search
+from app.services.knowledge_embeddings import embed_texts
+
+
+class KnowledgeEmbedRequest(BaseModel):
+    model_config = {"extra": "forbid", "str_strip_whitespace": True}
+    query: str = Field(min_length=1, max_length=5000)
+
+
+class KnowledgeAnswerRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    search: dict
+    language: str = Field(min_length=2, max_length=35, pattern=r"^[a-zA-Z]{2,8}([_-][a-zA-Z0-9]{1,8})*$")
+    previousQuestion: str | None = Field(default=None, max_length=4000)
+
+
+def _knowledge_headers(timestamp: str | None = Header(default=None, alias="X-ChatbotInn-Timestamp"),
+                       idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+                       request_id: str | None = Header(default=None, alias="X-Request-Id")):
+    if timestamp is not None or idempotency_key is not None:
+        verify_v2_request_headers(timestamp=timestamp, idempotency_key=idempotency_key,
+                                  request_id=request_id, agent_turn_id=idempotency_key or "")
+
+
+@v2_router.post("/knowledge/embed", dependencies=[Depends(_knowledge_headers)])
+async def knowledge_embed(request: KnowledgeEmbedRequest):
+    vectors, usage = await run_agent_step(lambda: embed_texts([request.query]))
+    return {"embedding": vectors[0], "usage": usage}
+
+
+@v2_router.post("/knowledge/answer", dependencies=[Depends(_knowledge_headers)])
+async def knowledge_answer(request: KnowledgeAnswerRequest):
+    # Read-only simulator. Deliberately bypass the planner, tool calls and conversation state.
+    if not is_rag_search(request.search):
+        raise HTTPException(422, "Expected a RAG_V1 search")
+    return await run_agent_step(lambda: answer_knowledge(
+        request.search, request.language, request.previousQuestion or ""))
 
 
 class CatalogImageRequest(BaseModel):
