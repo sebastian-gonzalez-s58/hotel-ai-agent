@@ -10,6 +10,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/catalog-browsers
 RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 \
+       tesseract-ocr tesseract-ocr-spa tesseract-ocr-eng tesseract-ocr-fra tesseract-ocr-por tesseract-ocr-deu \
     && python -m playwright install --with-deps firefox \
     && useradd --system --no-create-home --shell /usr/sbin/nologin catalogreader \
     && chmod -R a+rX /opt/catalog-browsers

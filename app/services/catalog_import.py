@@ -31,6 +31,7 @@ class Upload(BaseModel):
 class ImportRequest(BaseModel):
     requestId: UUID
     catalogType: str
+    documentFaqDraft: bool = False
     guide: dict = Field(default_factory=dict)
     files: list[Upload] = Field(default_factory=list,max_length=10)
     urls: list[str] = Field(default_factory=list, max_length=5)
@@ -69,6 +70,10 @@ def analyze(req, *, one_off=False):
         if not isinstance(result.payload,dict):
             raise ValueError("No se pudo interpretar la respuesta")
         return result.payload
+
+    if req.documentFaqDraft:
+        from app.services.document_faq_drafts import drafts
+        return drafts(req, model, usage)
 
     formats=[]
     def signature(kind,shape):
