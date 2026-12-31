@@ -1,8 +1,8 @@
 {
   "version": 1,
-  "baseline_index_sha256": "a4865d9fc0ec43f738d8881d421141015b62851a4318f44f87ed09b0af9af7c1",
-  "evidence": "docs/service-menu-header.md",
+  "baseline_index_sha256": "7541cc424d2994b4ec5387aa15797b7360a51038007fbb2dc8c160eaec79ab3a",
+  "evidence": "docs/document-evidence.md",
   "human_approval": false,
   "reviewer": "Codex implementation review",
-  "reason": "Use the hotel name as a service menu header when enabled."
+  "reason": "Preserve names, schedule columns and charge units, with checks against copied descriptions and independently scoped prices."
 }

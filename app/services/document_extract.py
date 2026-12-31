@@ -68,6 +68,17 @@ def _plain(path, kind):
                                              for n, value in enumerate(sections, 1)]}
 
 
+def _image(page, scale, bottom=0):
+    bitmap = page.render(scale=scale, crop=(0, bottom, 0, 0))
+    try:
+        with bitmap.to_pil().convert("RGB") as image:
+            jpeg = io.BytesIO()
+            image.save(jpeg, "JPEG", quality=94 if bottom else 90)
+            return base64.b64encode(jpeg.getvalue()).decode("ascii")
+    finally:
+        bitmap.close()
+
+
 def _pdf(path, first):
     import pypdfium2 as pdf
 
@@ -94,13 +105,13 @@ def _pdf(path, first):
             # Embedded text layers can themselves be outdated or poor OCR.
             if (len(text) < 60 or area > width * height * .30 or text.count("\ufffd") > 2
                     or len(re.findall(r"\d[\d,.]*\s{2,}\S", text)) >= 3):
-                bmp = page.render(scale=min(4, 1650 / max(width, height)))
-                image = bmp.to_pil().convert("RGB")
-                jpeg = io.BytesIO()
-                image.save(jpeg, "JPEG", quality=90)
-                record["image"] = base64.b64encode(jpeg.getvalue()).decode("ascii")
-                image.close()
-                bmp.close()
+                scale = min(4, 1650 / max(width, height))
+                record["image"] = _image(page, scale)
+                # A scan may contain a stylized heading that is easy to misread
+                # on a downsampled page. Bound the extra view to 1800 x 440 px.
+                detail = min(6, 1800 / width, 440 / (height * .20))
+                if not text and detail > scale and height * detail >= 10:
+                    record["header"] = _image(page, detail, height * .80)
             items.append(record)
             page.close()
         return {"pages": len(doc), "items": items}

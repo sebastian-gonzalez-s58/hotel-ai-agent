@@ -20,14 +20,20 @@ separate, undisputed facts on the same page. Never assign a general map, rate, s
 policy to a particular option without evidence explicitly tying them together.
 RepeatedProse marks descriptive lines shared under different headings. An inconsistent
 copy in another section does not invalidate a correctly titled and described one.
+When asked to confirm an identity, feature or duration ONLY asserted by a copied
+description under a mismatched heading, choose CONFLICT. Check the equivalent table
+in other languages. Never equate separate offers on the strength of duplicated prose.
+Different price tables for those offers are strong evidence they are distinct.
 For example, if a Basic section repeats the Premium description, never use Basic rates
 for Premium, nor reject a consistent Premium section because of the copied sentence.
 If two sections could answer a broad question differently, ask for clarification.
 A listed shared price alone does not establish a per-person rate. Distinguish the base
 party range from charges for guests beyond it. A provider address is not a meeting point.
 Static material cannot establish live availability, today's weather, vacancies or temporary
-changes. It can establish scheduled times, prices and standing policies. Don't use world
-knowledge, extrapolate, convert currencies, invent fees, infer an unlabeled price basis,
+changes. It can establish scheduled times, prices and standing policies.
+For remaining capacity or immediate availability,
+even when the exact option needs clarification, choose NEEDS_LIVE_STATUS first.
+Don't use world knowledge, extrapolate, convert currencies, invent fees, infer an unlabeled price basis,
 confirm a booking, or promise availability. A flat rate explicitly covering a guest's group
 size may answer directly. Preserve currency, units, qualifiers, exceptions and negations.
 For a flat price with an explicit inclusive group range, the quoted group price applies
@@ -62,6 +68,7 @@ For ANSWERABLE write a concise reply entirely in targetLanguage, answering the e
 question. Preserve numeric literals (including currency and time formats) as printed
 in the quotes. Include prices when requested and supported. Never repeat unsupported
 numbers from the question, calculate totals or add links. Put one short natural offer of more help in
-helpOffer in the same language. It will be appended to answer. Do not repeat it in answer. No greeting, reference code, sources, page numbers, or
+helpOffer in the same language. Use a short question offering other help, without adding
+any new fact or commitment. It will be appended to answer. Do not repeat it in answer. No greeting, reference code, sources, page numbers, or
 internal comments. For all other statuses answer and helpOffer must be null.
 {"sources": [{"kind": "DOCUMENT", "page": 1, "title": "Schedule", "documentName": "", "language": "en", "category": "", "source": 1, "lines": {"1": "The pool closes at 22:00."}}], "targetLanguage": "en", "previousQuestion": "", "question": "When does the pool close?"}
