@@ -1,8 +1,8 @@
 {
   "version": 1,
-  "baseline_index_sha256": "58101cc5ecc8e3ffae954cdd9558db2c52f52fb3506b86a1fc804c88a6735935",
+  "baseline_index_sha256": "a520182da2396095a4143acf60d35b4b3be479ae78dbf8152b75a118262dc093",
   "evidence": "docs/document-evidence.md",
   "human_approval": false,
   "reviewer": "Codex implementation review",
-  "reason": "Recover incomplete tables in a bounded second read, check rate conditions and preserve the service for follow-up questions."
+  "reason": "Validate the clause linking each group range to its base rate, and check name variations across inline and wrapped rate tables."
 }
