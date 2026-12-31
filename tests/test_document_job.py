@@ -92,6 +92,31 @@ class DocumentJobTests(TestCase):
             self.assertEqual(num, item["page"])
             self.assertFalse(item["text"])
             self.assertEqual("JPEG", Image.open(io.BytesIO(base64.b64decode(item["image"]))).format)
+            header = Image.open(io.BytesIO(base64.b64decode(item["header"])))
+            self.assertLessEqual(header.width, 1800)
+            self.assertLessEqual(header.height, 440)
+
+    def test_tables_preserve_column_scope_and_printed_ranges(self):
+        parts = [
+            ingest.PageSection(text="Sessions", columns=["", "Early", "Late"],
+                               rows=[["Basic", "08:30", "16:00"], ["Plus", "", "16:00"]]),
+            ingest.PageSection(text="Office", columns=["Day", "Hours"],
+                               rows=[["Monday", "09:00–18:00"]]),
+            ingest.PageSection(text="Closed on holidays.", columns=[], rows=[]),
+        ]
+        warnings = []
+        self.assertEqual(ingest._transcript(parts, warnings), (
+            "Sessions\nBasic | Early 08:30 | Late 16:00\nPlus | Late 16:00\n"
+            "Office\nDay Monday | Hours 09:00–18:00\nClosed on holidays."
+        ))
+        self.assertFalse(warnings)
+
+    def test_uncertain_table_alignment_does_not_create_claims(self):
+        part = ingest.PageSection(text="Prices", columns=["", "Base", "Additional"],
+                                  rows=[["A", "$80"], ["B", "$60", "$5"]])
+        warnings = []
+        self.assertEqual(ingest._transcript([part], warnings), "Prices\nB | Base $60 | Additional $5")
+        self.assertIn("desalineadas", warnings[0])
 
     @patch.object(ingest, "get_openai_client")
     @patch.object(ingest, "embed_texts")
@@ -111,19 +136,25 @@ class DocumentJobTests(TestCase):
 
     def test_vision_warnings_are_visible_on_page_and_job(self):
         client = Mock()
-        response = SimpleNamespace(output_text="""{"title":"Lunch","text":"Open from noon.",
+        response = SimpleNamespace(output_text="""{"title":"Lünch Nº2",
+            "sections":[{"text":"Open from noon.", "columns":[], "rows":[]}],
             "language":"en","warnings":["Confirma el horario de cierre."]}""", usage=None)
         client.with_options.return_value.responses.create.return_value = response
-        mocked = {"pages": 1, "items": [{"page": 1, "image": "xyz", "text": ""}]}
+        mocked = {"pages": 1, "items": [{"page": 1, "image": "xyz", "header":"abc", "text": ""}]}
         with patch.object(ingest, "get_openai_client", return_value=client), \
                 patch.object(ingest, "_reader", return_value=mocked), \
                 patch.object(ingest, "embed_texts", return_value=([[.01] * 512], {})):
             result = ingest.ingest(self.tmp, "pdf", {"language": "auto"}, deadline(), Mock())
         chunk, = result["chunks"]
-        self.assertEqual(chunk["title"], "Lunch")
+        self.assertEqual(chunk["title"], "Lünch Nº2")
+        self.assertEqual(chunk["text"], "Open from noon.")
         self.assertEqual(chunk["language"], "en")
         self.assertIn(chunk["warnings"][0], result["warnings"][0])
-        opts = client.with_options.return_value.responses.create.call_args.kwargs
+        create = client.with_options.return_value.responses.create
+        create.assert_called_once()
+        opts = create.call_args.kwargs
+        self.assertEqual([c["image_url"].split(",")[1] for c in opts["input"][0]["content"]
+                          if c["type"] == "input_image"], ["xyz", "abc"])
         self.assertFalse(opts["store"])
         self.assertNotIn("tools", opts)
 

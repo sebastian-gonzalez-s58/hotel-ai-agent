@@ -76,14 +76,20 @@ separate, undisputed facts on the same page. Never assign a general map, rate, s
 policy to a particular option without evidence explicitly tying them together.
 RepeatedProse marks descriptive lines shared under different headings. An inconsistent
 copy in another section does not invalidate a correctly titled and described one.
+When asked to confirm an identity, feature or duration ONLY asserted by a copied
+description under a mismatched heading, choose CONFLICT. Check the equivalent table
+in other languages. Never equate separate offers on the strength of duplicated prose.
+Different price tables for those offers are strong evidence they are distinct.
 For example, if a Basic section repeats the Premium description, never use Basic rates
 for Premium, nor reject a consistent Premium section because of the copied sentence.
 If two sections could answer a broad question differently, ask for clarification.
 A listed shared price alone does not establish a per-person rate. Distinguish the base
 party range from charges for guests beyond it. A provider address is not a meeting point.
 Static material cannot establish live availability, today's weather, vacancies or temporary
-changes. It can establish scheduled times, prices and standing policies. Don't use world
-knowledge, extrapolate, convert currencies, invent fees, infer an unlabeled price basis,
+changes. It can establish scheduled times, prices and standing policies.
+For remaining capacity or immediate availability,
+even when the exact option needs clarification, choose NEEDS_LIVE_STATUS first.
+Don't use world knowledge, extrapolate, convert currencies, invent fees, infer an unlabeled price basis,
 confirm a booking, or promise availability. A flat rate explicitly covering a guest's group
 size may answer directly. Preserve currency, units, qualifiers, exceptions and negations.
 For a flat price with an explicit inclusive group range, the quoted group price applies
@@ -129,7 +135,8 @@ For ANSWERABLE write a concise reply entirely in targetLanguage, answering the e
 question. Preserve numeric literals (including currency and time formats) as printed
 in the quotes. Include prices when requested and supported. Never repeat unsupported
 numbers from the question, calculate totals or add links. Put one short natural offer of more help in
-helpOffer in the same language. It will be appended to answer. Do not repeat it in answer. No greeting, reference code, sources, page numbers, or
+helpOffer in the same language. Use a short question offering other help, without adding
+any new fact or commitment. It will be appended to answer. Do not repeat it in answer. No greeting, reference code, sources, page numbers, or
 internal comments. For all other statuses answer and helpOffer must be null.
 """
 
@@ -160,7 +167,10 @@ basisQuote, including the unit. Neither 'shared' nor another rate's terms prove 
 If the exact price is listed but the requested unit is missing, the reply must explicitly
 state that the unit is unspecified. Use UNSPECIFIED_DISCLOSED and copy that caveat verbatim
 from the answer. Such a scoped answer is complete. An unsupported unit, a bare amount
-when a unit was requested, or a caveat only in the help offer is UNSUPPORTED.
+when a unit was requested, a denial of an explicitly printed basis, a self-contradictory
+unit disclaimer or a caveat only in the help offer is UNSUPPORTED. A price labelled
+for an extra participant establishes the supplement per additional participant. It
+says nothing about the basis of the base price. Check ONLY the requested charge.
 Use low confidence when uncertain.
 """
 
@@ -237,13 +247,106 @@ def _indexed_sources(sources):
         item = {k: v for k, v in source.items() if k != "text"}
         indexed.append(dict(item, source=number, lines=lines))
         for line in lines.values():
-            if len(line) >= 100:
+            if len(line) >= 60:
                 headings.setdefault(line.casefold(), set()).add(source["title"].casefold())
     for item in indexed:
         shared = [n for n, line in item["lines"].items() if len(headings.get(line.casefold(), ())) > 1]
         if shared:
             item["repeatedProse"] = shared
+    _mark_layout(indexed)
     return indexed
+
+
+_CLOCK = r"\b(?:[01]?\d|2[0-3]):[0-5]\d(?:[ \t]*[AaPp][.]?[Mm]\.?)?"
+_INTERVAL = re.compile(
+    rf"({_CLOCK})\s*(?:[-–—~]|a(?:\s+las)?|hasta(?:\s+las)?|to|through|until|à|bis|às|alle)\s*({_CLOCK})",
+    re.IGNORECASE,
+)
+_PERIODS = re.compile(
+    r"\b(?:morning|afternoon|evening|matutin[oa]|vespertin[oa]|mañana|tarde|noche|"
+    r"manhã|matin|après-midi|vormittag|nachmittag|mattina|pomeriggio)\b", re.I
+)
+
+
+def _clock_key(value):
+    return re.sub(r"[\s.]", "", value).upper().lstrip("0")
+
+
+def _mark_layout(indexed):
+    """Point out table structure without replacing, renumbering or deleting evidence."""
+    tables = {}
+    copies = {}
+    for row in indexed:
+        if row["kind"] != "DOCUMENT":
+            continue
+        lines = row["lines"]
+        for n in row.get("repeatedProse", ()):
+            copies.setdefault(lines[n].casefold(), []).append((row, n))
+        prices = tuple(value for line in lines.values() if len(line) <= 120
+                       and (value := _single_rate(_labelled_rate(line))))
+        if len(set(prices)) >= 2:
+            tables.setdefault(prices, []).append(row)
+        columns = []
+        for n, line in lines.items():
+            if len(line) > 120 or len(re.findall(_CLOCK, line)) != 2:
+                continue
+            # OCR can flatten multiple column headers onto adjacent lines. A
+            # dash alone is not enough to interpret a genuine interval as slots.
+            headers = " ".join(lines[k] for k in range(max(1, n - 4), n)
+                               if len(lines[k]) <= 65 and not re.search(r"\d", lines[k]))
+            if len(set(_PERIODS.findall((headers + " " + line).casefold()))) >= 2:
+                columns.append(n)
+        if columns:
+            row["separateTimeColumns"] = columns
+    for line, occurrences in copies.items():
+        # A sentence naming a different heading can be a copy/paste error.
+        # Do not discard the other, independent rows from either section.
+        words = _title_tokens(line)
+        for row, n in occurrences:
+            own = _title_tokens(row["title"])
+            if any((_title_tokens(peer["title"]) - own) & words for peer, _ in occurrences):
+                row.setdefault("possibleMismatchedLines", []).append(n)
+    for rows in tables.values():
+        # Never merge on price. A near-identical heading in another language is
+        # useful for spotting OCR variants, not for deciding the canonical name.
+        if len(rows) != 2 or _language(rows[0]["language"]) == _language(rows[1]["language"]):
+            continue
+        left, right = (_title_tokens(r["title"]) for r in rows)
+        if (left & right and len(left - right) == len(right - left) == 1
+                and get_close_matches(next(iter(left - right)), list(right - left), n=1, cutoff=0.74)):
+            rows[0]["checkNameAgainst"] = rows[1]["source"]
+            rows[1]["checkNameAgainst"] = rows[0]["source"]
+
+
+def _disputed_name(body, context, excerpts):
+    indexed = context["sources"]
+    query = _title_tokens(context["question"] + " " + context["previousQuestion"])
+    words = _title_tokens(body)
+    for part in excerpts:
+        row = indexed[part["source"] - 1]
+        if "checkNameAgainst" not in row:
+            continue
+        other = indexed[row["checkNameAgainst"] - 1]
+        a, b = _title_tokens(row["title"]), _title_tokens(other["title"])
+        # A variant explicitly named by the guest AND printed in a heading
+        # can be repeated. An uncertain alternative must not replace it.
+        if ((a ^ b) & words) - query:
+            return True
+    return False
+
+
+def _merges_time_columns(answer, indexed, excerpts):
+    """The same two printed numbers can have a completely different meaning."""
+    intervals = [set(map(_clock_key, m.groups())) for m in _INTERVAL.finditer(answer)]
+    if not intervals:
+        return False
+    for citation in excerpts:
+        row = indexed[citation["source"] - 1]
+        for n in set(citation["lines"]).intersection(row.get("separateTimeColumns", ())):
+            times = {_clock_key(t) for t in re.findall(_CLOCK, row["lines"][n])}
+            if any(len(pair) == 2 and pair <= times for pair in intervals):
+                return True
+    return False
 
 
 def _resolve_citations(sources, indexed, citations):
@@ -292,6 +395,30 @@ def _single_rate(line):
         return None
     values = _literals(line)
     return next(iter(values)) if len(values) == 1 else None
+
+
+def _labelled_rate(line):
+    # A wrapped group range belongs to the preceding base price. Keep
+    # the remainder separate when checking an explicitly labelled supplement.
+    return re.sub(r"^\(\s*\d+\s*[-–—]\s*\d+\b[^)]{0,50}\)\s*", "", line)
+
+
+_EXTRA_PERSON = re.compile(
+    r"\b(?:(?:persona|hu[eé]sped|invitad[oa]|participante|pessoa|personne|ospite|person|guest|participant)"
+    r"\s+(?:extra|adicional|adicionales|supplémentaire|aggiuntiv[oa])|"
+    r"(?:extra|additional|each additional|zusätzliche[rn]?)\s+(?:person|guest|participant|adult|child|gast))\b",
+    re.I,
+)
+
+
+def _quoted_supplement(body, excerpts):
+    """Identify one requested rate with an explicit per-extra-person basis."""
+    amounts = _facts(body)
+    if not _has_currency(body) or len(amounts) != 1:
+        return False
+    return any(_EXTRA_PERSON.search(label) and _single_rate(label) in amounts
+               for c in excerpts for line in c["quote"].splitlines()
+               for label in [_labelled_rate(line)])
 
 
 def _has_currency(text):
@@ -379,6 +506,12 @@ _PER_PERSON = re.compile(
 
 def _verified_basis(check, question, body, excerpts):
     quote = _compact(check.basisQuote or "")
+    if _quoted_supplement(body, excerpts):
+        if check.unitBasis != "EXPLICIT" or not _EXTRA_PERSON.search(quote):
+            return False
+        if re.search(r"\b(?:no (?:se )?(?:especifica|indica|aclara|precisa)|"
+                     r"not (?:specified|clear|indicated)|does not (?:state|say|specify))\b", body, re.I):
+            return False
     if check.unitBasis == "NOT_REQUESTED":
         return not (_PER_PERSON.search(question) and _has_currency(body) and _facts(body))
     if not quote or not any(ch.isalpha() for ch in quote):
@@ -459,17 +592,16 @@ def _parallel_sections(indexed, sources, ids):
         if row["kind"] != "DOCUMENT" or not row["language"]:
             return []
         lines = [line for line in row["lines"].values() if len(line) <= 120]
-        rates = [line for line in lines if _single_rate(line)]
-        if len({_single_rate(line) for line in rates}) < 2:
+        amounts = tuple(value for line in lines if (value := _single_rate(_labelled_rate(line))))
+        if len(set(amounts)) < 2:
             return []
         # Disagreement in amounts, units, time-of-day or tier boundaries must
         # not be dismissed because the layout and one row happen to match.
         table = "\n".join(lines)
         symbols = tuple(ch for ch in table if unicodedata.category(ch) == "Sc")
         units = tuple(re.findall(r"\d[ \t]*([A-Z]{3})\b|\b([A-Z]{3})[ \t]*\d", table))
-        amounts = tuple(_single_rate(line) for line in rates)
-        boundaries = tuple(re.findall(r"\b\d+\s*[-–—]\s*\d+\b", table))
-        times = tuple(sorted(re.findall(r"\b\d{1,2}:\d{2}(?:[ \t]*[AaPp][Mm])?", table)))
+        boundaries = tuple(re.findall(r"\b(\d+)\s*[-–—]\s*(\d+)\b", table))
+        times = tuple(_clock_key(t) for t in re.findall(_CLOCK, table))
         groups.setdefault((symbols, units, amounts, boundaries, times), []).append(row)
     if any(len({_language(r["language"]) for r in rows}) < 2 for rows in groups.values()):
         return []
@@ -486,7 +618,7 @@ def _covers_sections(answer, indexed, groups, citations):
             lines = indexed[n - 1]["lines"].values()
             values = set()
             for line in lines:
-                if rate := _single_rate(line):
+                if rate := _single_rate(_labelled_rate(line)):
                     values.add(rate)
                 values.update(re.findall(r"\b\d{1,2}:\d{2}\b", line))
             common.intersection_update(values)
@@ -506,19 +638,26 @@ def _second_reading(context, sources, first):
                       "then a parenthesized range, that range applies ONLY to B. For A or a "
                       "supplement state only the amount and currency, without any range or headcount. "
                       "Cite only the requested row. Use no numbers in the help offer.")
+    elif reason == "DISPUTED_NAME":
+        correction = ("Do not choose between uncertain names. Where a separate fact is agreed "
+                      "across the matching sources, omit the name or use the guest's exact printed "
+                      "version. If the name itself is requested and disputed, return CONFLICT.")
     elif reason == "UNVERIFIED_BASIS" or (
             reason in ("SELECTION_NO_MATCH", "SELECTION_AMBIGUOUS")
             and _PER_PERSON.search(context["question"])
             and any(_single_rate(line) for s in indexed for line in s["lines"].values())):
-        correction = ("Recheck the requested unit of charge against the exact rate row. If absent, "
+        correction = ("Recheck the requested unit of charge against the exact rate row. When the "
+                      "requested extra charge is explicitly labelled, give only the extra rate with "
+                      "its printed unit. No caveat about any other rate. If the unit is absent, "
                       "state the published price and explicitly say the information does not specify "
                       "whether it is charged on that basis. Do not calculate or infer an amount.")
     elif reason == "RECHECK_LANGUAGE":
         correction = "Write both fields in targetLanguage. Keep names and amounts. Recheck all claims."
-    elif reason == "RECHECK_TIME":
+    elif reason in ("RECHECK_TIME", "MERGED_TIME_COLUMNS"):
         correction = ("Use the schedule for the requested service and modality only. Cite EVERY "
                       "required time line. Copy the time strings exactly including leading zeros "
-                      "and AM/PM. Do not convert clocks, translate times, or add numbers to the offer.")
+                      "and AM/PM. Separate morning and afternoon times with a list, NEVER a range. "
+                      "Do not convert clocks, translate times, or add numbers to the offer.")
     elif reason == "MISSING_CITATION_OR_ANSWER" and context["previousQuestion"]:
         correction = ("Resolve the subject from the previous question. Answer the new question only. "
                       "Cite the exact requested detail and its service. Return a separate help offer.")
@@ -545,7 +684,8 @@ def _second_reading(context, sources, first):
         correction = ("Read the query in the guest's language, including misspellings. Check translated "
                       "labels and address blocks. Never invent a missing attribute.")
     elif reason == "INVALID_LINE":
-        correction = "Use existing local line numbers only. Recheck all conditions and exceptions."
+        correction = ("Use only existing source numbers and positive line numbers in the matching "
+                      "source's lines map. Page numbers are not sources. Recheck conditions and exceptions.")
     elif (reason in ("VERIFIER_fullyAnswers", "VERIFIER_preservesNegations") or
           (reason.startswith("VERIFIER_supported") and
            set(reason[9:].split(",")) <= {"supported", "sameSubject", "fullyAnswers", "preservesNegations"})):
@@ -626,6 +766,28 @@ def _evaluate(context, sources, reference, started_at, usage):
     repair = "citationCorrection" in context
     groups = context.get("parallelSections", [])
     guidance = _REVIEW if repair else ""
+    if any(s.get("separateTimeColumns") for s in context["sources"]):
+        guidance += """
+separateTimeColumns lists line numbers with distinct time columns. Morning and
+afternoon departure/session columns give separate choices, even if flattened with
+a dash. List the departure times with 'and' in the guest's language, NEVER as a
+from-to interval. Cross-check column labels and other languages. An actual opening
+and closing interval is different. Reject an interval invented from separate times.
+"""
+    if any(s.get("checkNameAgainst") for s in context["sources"]):
+        guidance += """
+checkNameAgainst points to a possible transcription difference. Preserve proper names
+exactly. If a spelling is printed and matches the guest's wording, keep that spelling.
+If the names are disputed, do not guess. Give independent undisputed facts without
+repeating the name or choose CONFLICT if the name itself is what the guest asks.
+"""
+    if any(s.get("possibleMismatchedLines") for s in context["sources"]):
+        guidance += """
+possibleMismatchedLines marks copied prose mentioning a different heading. When the
+guest asks if two services are really the same or about a property described only
+in such a line, check both services separately. Do not transfer identity, duration
+or other attributes across headings. Give independent table data if undisputed.
+"""
     words = _title_tokens(context["question"])
     for source in context["sources"]:
         if source["kind"] != "DOCUMENT" or len(words) < 2:
@@ -659,9 +821,11 @@ give just its listed price and inclusive range in the answer. Preserve all separ
     asks_unit = bool(_PER_PERSON.search(context["question"]))
     if asks_unit:
         guidance += """
-The question includes a per-person expression. If this asks about a price, check the unit
-in the exact rate row. Do not infer it from a shared service or an extra-person supplement.
-If a price is listed without this basis, state the listed amount and explicitly say in
+The question includes a per-person expression. Identify the actual charge first. A row
+labelled for an extra person explicitly prices EACH additional person. For a supplement
+question, give that rate per additional participant alone, without any uncertainty about
+the base rate. For a base price, neither shared use nor a supplement proves the unit.
+Only if the requested rate lacks this basis, state the listed amount and explicitly say in
 targetLanguage that the information does not specify if it is per person. This is a
 complete response, not a reason to withhold the known rate.
 """
@@ -696,7 +860,7 @@ the range qualifies only the private price. Shared is a modality, not a unit.
         ids, excerpts = _resolve_citations(sources, indexed, proposed.citations)
     except ValueError:
         if (not repair and proposed.status == "ANSWERABLE" and proposed.confidence >= 0.90
-                and all(1 <= c.source <= len(indexed) and min(c.lines) > 0 for c in proposed.citations)
+                and proposed.citations
                 and sum(s["kind"] == "DOCUMENT" for s in indexed) > 1):
             return _result("AMBIGUOUS", reason="INVALID_LINE")
         return _result("AMBIGUOUS", reason="INVALID_CITATION")
@@ -724,6 +888,13 @@ the range qualifies only the private price. Shared is a modality, not a unit.
             return _result("AMBIGUOUS", ids, "RECHECK_VARIANT")
     if groups and not _covers_sections(answer, indexed, groups, excerpts):
         return _result("AMBIGUOUS", ids, "UNRESOLVED_SCOPE")
+    if _merges_time_columns(answer, indexed, excerpts):
+        return _result("AMBIGUOUS", ids, "MERGED_TIME_COLUMNS")
+    if _disputed_name(body, context, excerpts):
+        return _result("AMBIGUOUS", ids, "DISPUTED_NAME")
+    if any(set(c["lines"]) & set(indexed[c["source"] - 1].get("possibleMismatchedLines", ()))
+           for c in excerpts):
+        return _result("CONFLICT", ids, "DISPUTED_DESCRIPTION")
     if _mixed_rate_condition(answer, (sources[sid] for sid in ids)):
         return _result("AMBIGUOUS", ids, "MIXED_RATE_CONDITION")
     evidence = " ".join(c["quote"] for c in excerpts)

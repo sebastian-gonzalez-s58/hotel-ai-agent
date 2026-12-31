@@ -66,6 +66,70 @@ def workshop_answer(**changes):
 
 @patch("app.services.faq_grounding.call_openai_json_result")
 class KnowledgeTests(unittest.TestCase):
+    def test_departure_columns_are_not_a_time_interval_even_after_ocr(self, model):
+        search = workshop_search()
+        search["query"] = "When do the private ceramics workshops begin?"
+        for table in ("Morning\nAfternoon\nPrivate 09:15 — 14:30",
+                      "Morning | Afternoon\nPrivate 09:15 | 14:30",
+                      "Private | Morning 09:15 | Afternoon 14:30"):
+            search["documents"][1]["text"] = table
+            def reply(times):
+                return workshop_answer(answer=times + ". Need more help?", citations=[
+                    {"source": 3, "lines": [len(table.splitlines())]}])
+            wrong = reply("From 09:15 to 14:30")
+            model.side_effect = [wrong, wrong]
+            self.assertEqual(answer_knowledge(search, "en")["decisionReason"], "MERGED_TIME_COLUMNS")
+            model.side_effect = [wrong, reply("At 09:15 and 14:30"), verified()]
+            self.assertIn("and 14:30", answer_knowledge(search, "en")["answer"])
+        search["documents"][1]["text"] = "Opening hours 09:15 — 14:30"
+        model.side_effect = [workshop_answer(answer="From 09:15 to 14:30. Need more help?",
+                                             citations=[{"source": 3, "lines": [1]}]), verified()]
+        self.assertEqual(answer_knowledge(search, "en")["status"], "ANSWERABLE")
+
+    def test_disputed_description_does_not_transfer_identity_or_hide_an_independent_price(self, model):
+        search = workshop_search()
+        search["query"] = "Is the weaving course actually painting?"
+        shared = "A painting workshop with a local artist, all materials included and a private visit to our gallery."
+        for d, title, price in zip(search["documents"], ["Weaving", "Painting"], [70, 80]):
+            d.update(title=title, language="en", text=f"{shared}\nCourse {price} EUR")
+        model.side_effect = [workshop_answer(answer="Yes, it is painting. Need details?",
+                                             citations=[{"source": 2, "lines": [1]}])]
+        self.assertEqual(answer_knowledge(search, "en")["status"], "CONFLICT")
+        search["query"] = "What is the price of weaving?"
+        model.side_effect = [workshop_answer(answer="It costs 70 EUR. Need details?",
+                                             citations=[{"source": 2, "lines": [2]}]), verified()]
+        self.assertEqual(answer_knowledge(search, "en")["status"], "ANSWERABLE")
+
+    def test_near_identical_names_do_not_get_silently_autocorrected(self, model):
+        search = workshop_search()
+        search["query"] = "What is the price of Maison Florina?"
+        a, b = search["documents"]
+        a.update(title="Maison Florina")
+        b.update(title="Maison Floriana")
+        wrong = workshop_answer(answer="Maison Floriana is 120 EUR. Can I help?")
+        model.side_effect = [wrong, wrong]
+        self.assertFalse(answer_knowledge(search, "en")["answer"])
+        model.side_effect = [wrong, workshop_answer(answer="Maison Florina is 120 EUR. Can I help?",
+                                                     citations=[{"source": 2, "lines": [2]}]), verified()]
+        self.assertIn("Maison Florina", answer_knowledge(search, "en")["answer"])
+
+    def test_explicit_surcharge_must_not_disclaim_the_printed_unit(self, model):
+        search = workshop_search()
+        search["query"] = "How much per person for an additional guest?"
+        line = "(1–4 guests) extra guest 45 EUR"
+        search["documents"][1]["text"] = "Private 300 EUR\n" + line
+        extra = "An extra guest costs 45 EUR"
+        caveat = "It does not say whether this is per guest"
+        wrong = workshop_answer(answer=extra + ". " + caveat + ". Need details?",
+                                citations=[{"source": 3, "lines": [2]}])
+        fixed = workshop_answer(answer=extra + ". Need details?", citations=[{"source": 3, "lines": [2]}])
+        check = verified(unitBasis="EXPLICIT", basisQuote=line)
+        model.side_effect = [wrong, verified(unitBasis="UNSPECIFIED_DISCLOSED", basisQuote=caveat),
+                             fixed, check]
+        self.assertEqual(answer_knowledge(search, "en")["answer"], extra + ". Need details?")
+        model.side_effect = [wrong, check] * 2
+        self.assertFalse(answer_knowledge(search, "en")["answer"])
+
     def test_followup_unit_needs_exact_evidence_or_visible_disclosure(self, model):
         search = workshop_search()
         search["query"] = "¿Cuánto cuesta por persona en grupo?"
