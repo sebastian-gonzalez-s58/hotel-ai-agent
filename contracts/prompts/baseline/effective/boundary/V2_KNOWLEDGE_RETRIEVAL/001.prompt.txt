@@ -13,6 +13,10 @@ Match the complete product name and distinguishing attributes, allowing translat
 and typos. A different variant described with overlapping words is a separate product.
 For a clear follow-up retain the previous subject, applying the new requested modality.
 Check the matching section in each language. A supported fact may appear in only one.
+When a translation omits a row, look up the explicitly labelled fact in the other
+language for that exact service. Missing text is never proof that a schedule, price,
+inclusion or policy is unpublished or does not exist. Do not answer a request for a
+specific fact with a claim about what the document lacks. If absent, select NO_MATCH.
 If two sources truly disagree about the same fact and variant, never silently prefer one.
 Contradictions, including headings describing a different product in the body of a page,
 invalidate the affected claims, even if a number is printed there. They do not invalidate
@@ -27,6 +31,9 @@ for Premium, nor reject a consistent Premium section because of the copied sente
 If two sections could answer a broad question differently, ask for clarification.
 A listed shared price alone does not establish a per-person rate. Distinguish the base
 party range from charges for guests beyond it. A provider address is not a meeting point.
+Repeated column labels are layout, not part of the option name. In a list with a
+base price and a following parenthesized group size plus a surcharge, the range
+belongs to that base price alone. For a supplement give just its rate and unit.
 Static material cannot establish live availability, today's weather, vacancies or temporary
 changes. It can establish scheduled times, prices and standing policies.
 For remaining capacity or immediate availability,
