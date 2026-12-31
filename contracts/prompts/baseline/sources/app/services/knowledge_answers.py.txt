@@ -69,6 +69,10 @@ Match the complete product name and distinguishing attributes, allowing translat
 and typos. A different variant described with overlapping words is a separate product.
 For a clear follow-up retain the previous subject, applying the new requested modality.
 Check the matching section in each language. A supported fact may appear in only one.
+When a translation omits a row, look up the explicitly labelled fact in the other
+language for that exact service. Missing text is never proof that a schedule, price,
+inclusion or policy is unpublished or does not exist. Do not answer a request for a
+specific fact with a claim about what the document lacks. If absent, select NO_MATCH.
 If two sources truly disagree about the same fact and variant, never silently prefer one.
 Contradictions, including headings describing a different product in the body of a page,
 invalidate the affected claims, even if a number is printed there. They do not invalidate
@@ -83,6 +87,9 @@ for Premium, nor reject a consistent Premium section because of the copied sente
 If two sections could answer a broad question differently, ask for clarification.
 A listed shared price alone does not establish a per-person rate. Distinguish the base
 party range from charges for guests beyond it. A provider address is not a meeting point.
+Repeated column labels are layout, not part of the option name. In a list with a
+base price and a following parenthesized group size plus a surcharge, the range
+belongs to that base price alone. For a supplement give just its rate and unit.
 Static material cannot establish live availability, today's weather, vacancies or temporary
 changes. It can establish scheduled times, prices and standing policies.
 For remaining capacity or immediate availability,
@@ -364,7 +371,7 @@ def _resolve_citations(sources, indexed, citations):
         # Keep the condition in view of the verifier, never the next price row.
         selected = sorted(set(selected) | {
             n + 1 for n in selected if _single_rate(lines[n])
-            and re.match(r"^\(\s*\d+\s*[-–—]\s*\d+\b", lines.get(n + 1, ""))
+            and _tier_prefix(lines.get(n + 1, ""))
         })
         # Keep non-contiguous spans separate, so two unrelated fragments cannot form a new claim.
         previous = None
@@ -391,14 +398,24 @@ def _single_rate(line):
     # multi-column rows to the semantic check. Preserve printed separators.
     if not _has_currency(line):
         return None
-    values = _literals(line)
+    values = _literals(_PARTY_RANGE.sub(" ", line))
     return next(iter(values)) if len(values) == 1 else None
+
+
+# Repeated column headings may precede a wrapped tier. Never skip digits or
+# currency symbols in front of it (they can already be the base amount).
+_PARTY_RANGE = re.compile(r"\(\s*(\d+)\s*[-–—]\s*(\d+)\b[^()\d\n]{0,50}\)\s*")
+_TIER_PREFIX = re.compile(r"^(?:[^\W\d_]|[ \t:./|_-]){0,60}" + _PARTY_RANGE.pattern)
+
+
+def _tier_prefix(line):
+    return _TIER_PREFIX.match(line)
 
 
 def _labelled_rate(line):
     # A wrapped group range belongs to the preceding base price. Keep
     # the remainder separate when checking an explicitly labelled supplement.
-    return re.sub(r"^\(\s*\d+\s*[-–—]\s*\d+\b[^)]{0,50}\)\s*", "", line)
+    return _TIER_PREFIX.sub("", line)
 
 
 _EXTRA_PERSON = re.compile(
@@ -432,17 +449,18 @@ def _mixed_rate_condition(answer, documents):
     for document in documents:
         rows = _source_lines(document["text"])
         for n, row in rows.items():
-            bounds = re.match(r"^\(\s*(\d+)\s*[-–—]\s*(\d+)\b", row)
-            if n < 2 or not bounds or not set(bounds.groups()) <= facts:
+            bounds = _PARTY_RANGE.search(row)
+            if not bounds or not set(bounds.groups()) <= facts:
                 continue
-            earlier = _single_rate(rows.get(n - 2, ""))
-            parent = _single_rate(rows[n - 1])
-            # A parenthesis followed by a surcharge still qualifies the base
-            # rate. If both bounds are quoted, require the base price too.
-            supplement = _single_rate(row.partition(")")[2])
-            if parent and parent not in facts and any(
-                price and price in facts and price not in bounds.groups() for price in (earlier, supplement)
-            ):
+            # The group may be on the price line or wrapped with a repeated
+            # heading. It never qualifies the next or the previous amount.
+            base = n - 1 if _tier_prefix(row) else n
+            parent = _single_rate(rows.get(base, "") if base < n else row[:bounds.start()])
+            if not parent or parent in facts:
+                continue
+            neighbours = [rows.get(base - 1, ""), row[bounds.end():], rows.get(n + 1, "")]
+            if any(price in facts and price not in bounds.groups()
+                   for value in neighbours if (price := _single_rate(value))):
                 return True
     return False
 
@@ -529,6 +547,28 @@ def _title_tokens(text):
     return set(re.findall(r"[^\W\d_]{5,48}", normalized))
 
 
+def _continuation_headings(indexed, previous, question):
+    """Locate a previous subject without using prices or a hotel's vocabulary.
+
+    A newly named option takes precedence. Only use the strongest literal
+    heading matches as hints, and keep every alternative for verification.
+    """
+    if not previous:
+        return []
+    old, new = _title_tokens(previous), _title_tokens(question)
+    hits = {}
+    for row in indexed:
+        if row["kind"] != "DOCUMENT":
+            continue
+        words = _title_tokens(row["title"])
+        if (words & new) - old:
+            return []
+        if overlap := words & old:
+            hits[row["source"]] = len(overlap)
+    best = max(hits.values(), default=0)
+    return [source for source, score in hits.items() if score == best]
+
+
 def _priced_headings(indexed, query):
     words = _title_tokens(query)
     matches = {}
@@ -571,7 +611,7 @@ def _navigation(indexed, question):
                    numericLines=numbers[:18])
         lines = source["lines"]
         tiers = [{"rateLine": n - 1, "rangeLine": n} for n in numbers
-                 if n > 1 and re.match(r"^\(\s*\d+\s*[-–—]\s*\d+\b", lines[n])
+                 if n > 1 and _tier_prefix(lines[n])
                  and _single_rate(lines[n - 1])]
         if tiers:
             row["wrappedTiers"] = tiers[:12]
@@ -669,6 +709,11 @@ def _second_reading(context, sources, first):
                       "with a short predicate. No product name, no quantity and no translated unit label. "
                       "For a group tier use only the printed amount and inclusive range. For a policy give "
                       "the published rule with its exact threshold. Do not echo the guest's example.")
+    elif reason == "RECHECK_SUBJECT":
+        correction = ("The guest is continuing a previous subject. Re-read the full subject in "
+                      "previousQuestion, including its distinguishing words. Cite the corresponding "
+                      "section in continuationHeadings. Check its translations. Do not change "
+                      "the product to satisfy a new modality. If uncertain, ask for clarification.")
     elif reason == "RECHECK_VARIANT":
         correction = ("Check the actual titled offer as well as any separately named variants. For a "
                       "price question that fits two distinct offers, present both exact rates with each "
@@ -738,6 +783,8 @@ def _decision(search, language, previous, started_at, usage):
     indexed = _indexed_sources(sources)
     context = {"sources": indexed, "targetLanguage": language,
                "previousQuestion": previous, "question": query}
+    if headings := _continuation_headings(indexed, previous, query):
+        context["continuationHeadings"] = headings
     overlap = _overlapping_sections(indexed, query)
     if previous and not overlap and not _priced_headings(indexed, query):
         overlap = _overlapping_sections(indexed, previous)
@@ -799,13 +846,19 @@ the lines proving the requested fact, even if two services share the same prose.
 """
     if context["previousQuestion"]:
         guidance += """
-Keep all relevant options from the previous question. When two clearly named
+Resolve the service BEFORE the price or detail. For a follow-up about a new
+modality, party size, price or inclusion, use the specific service in previousQuestion.
+In subjectEvidence copy the exact identifying phrase from that question, never
+a generic word such as "shared". continuationHeadings lists possible matching
+source numbers, not evidence. Check those headings and their translations first.
+Never silently switch services to find a price. Only change subjects if the new
+question actually identifies a different service. When two clearly named
 alternatives have different prices, give each rate under its own title if the
 guest has not chosen between them. Only disagreement about the SAME option
 and conditions constitutes a conflict.
 """
     if (_EXTRA_PERSON.search(context["question"]) or _PER_PERSON.search(context["question"])
-            or re.search(r"\b(?:mais uma pessoa|otra persona|another person|additional guest)\b",
+            or re.search(r"\b(?:extra|adicional|mais uma pessoa|otra persona|another person|additional guest)\b",
                          context["question"], re.I)):
         guidance += """
 For a surcharge per additional participant, give just the supplemental amount with
@@ -901,6 +954,12 @@ the range qualifies only the private price. Shared is a modality, not a unit.
         return _result("AMBIGUOUS", ids, "SELECTION_CONFIDENCE")
     if len(ids) != 1 and sources[ids[0]]["kind"] == "FAQ":
         return _result("AMBIGUOUS", ids, "MULTIPLE_FAQ")
+    headings = context.get("continuationHeadings")
+    if (headings and all(sources[sid]["kind"] == "DOCUMENT" for sid in ids)
+            and not any(c["source"] in headings for c in excerpts)):
+        if repair:
+            return _result(NEEDS_REFERENCE, reason="UNVERIFIED_SUBJECT")
+        return _result("AMBIGUOUS", ids, "RECHECK_SUBJECT")
 
     # Exclude the disputed claim, not the entire section. Rebuild contiguous
     # quotes using the original line numbers. All sources remain visible to

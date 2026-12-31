@@ -229,6 +229,39 @@ class KnowledgeTests(unittest.TestCase):
                              verified()]
         self.assertEqual(answer_knowledge(search, "en")["answer"], fixed)
 
+    def test_repeated_column_labels_and_inline_tiers_do_not_leak_to_adjacent_rates(self, model):
+        search = rag_search("How much for an extra student?")
+        mixed = proposal(answer="Extra students cost 15 EUR for 1-4 people. Need help?",
+                         citations=[{"source": 2, "lines": [1, 2]}])
+        for table in ("Fees Private 120 EUR\nFees (1-4 people) Extra student 15 EUR",
+                      "Fees Private 120 EUR (1-4 people)\nFees Extra student 15 EUR",
+                      "Books | Fees Private 120 EUR\nPaint | Fees (1–4 people) Extra student 15 EUR"):
+            with self.subTest(table=table):
+                search["documents"][0]["text"] = table
+                model.side_effect = [mixed, mixed]
+                self.assertEqual(answer_knowledge(search, "en")["decisionReason"], "MIXED_RATE_CONDITION")
+                answer = "Extra students cost 15 EUR. Need help?"
+                model.side_effect = [mixed, proposal(answer=answer, citations=[{"source": 2, "lines": [2]}]),
+                                     verified()]
+                self.assertEqual(answer_knowledge(search, "en")["answer"], answer)
+
+    def test_follow_up_changes_modality_not_workshop_and_new_subject_can_replace_it(self, model):
+        search = workshop_search()
+        previous = "Are there pottery workshops?"
+        search["documents"][0].update(title="Weaving", language="en", text="Group 40 EUR")
+        search["query"] = "And the group price?"
+        wrong = proposal(answer="Group weaving costs 40 EUR. Need help?", subjectEvidence="pottery")
+        model.side_effect = [wrong, wrong]
+        self.assertEqual(answer_knowledge(search, "en", previous)["status"], "NEEDS_CLARIFICATION")
+        correct = "Group pottery costs 25 EUR. Need help?"
+        model.side_effect = [wrong, workshop_answer(answer=correct, citations=[{"source": 3, "lines": [1]}]),
+                             verified()]
+        self.assertEqual(answer_knowledge(search, "en", previous)["answer"], correct)
+        search["query"] = "How much for group weaving instead?"
+        model.side_effect = [proposal(answer="Group weaving costs 40 EUR. Need help?", subjectEvidence="weaving"),
+                             verified()]
+        self.assertIn("40 EUR", answer_knowledge(search, "en", previous)["answer"])
+
     def test_other_product_mention_cannot_silently_substitute_for_a_named_section(self, model):
         search = workshop_search()
         search["documents"][0].update(

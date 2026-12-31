@@ -138,7 +138,7 @@ class DocumentJobTests(TestCase):
         client = Mock()
         response = SimpleNamespace(output_text="""{"title":"Lünch Nº2",
             "sections":[{"text":"Open from noon.", "columns":[], "rows":[]}],
-            "language":"en","warnings":["Confirma el horario de cierre."]}""", usage=None)
+            "language":"en","incomplete_tables":false,"warnings":["Confirma el horario de cierre."]}""", usage=None)
         client.with_options.return_value.responses.create.return_value = response
         mocked = {"pages": 1, "items": [{"page": 1, "image": "xyz", "header":"abc", "text": ""}]}
         with patch.object(ingest, "get_openai_client", return_value=client), \
@@ -157,6 +157,62 @@ class DocumentJobTests(TestCase):
                           if c["type"] == "input_image"], ["xyz", "abc"])
         self.assertFalse(opts["store"])
         self.assertNotIn("tools", opts)
+
+    def test_visual_reread_recovers_misaligned_blocks_and_accounts_for_both_calls(self):
+        client = Mock()
+        create = client.with_options.return_value.responses.create
+        create.side_effect = [
+            SimpleNamespace(output_text="""{"title":"Gym","language":"en","incomplete_tables":false,
+                "sections":[{"text":"Bring towels.","columns":["Early","Late"],
+                             "rows":[["Standard","08:15","16:00"],["VIP","09:00","16:00"]]},
+                            {"text":"Members only.","columns":["Entry"],"rows":[["$120","$8"]]}],
+                "warnings":["Revisar el nombre."]}""", usage={"input_tokens":40,"output_tokens":8}),
+            SimpleNamespace(output_text="""{"lines":["Standard | Early 08:15 | Late 16:00",
+                "VIP | Early 09:00 | Late 16:00","Entry $120 (1-4 people)","Extra guest $8"],
+                "warnings":["Confirmar el aforo."]}""", usage={"input_tokens":24,"output_tokens":6}),
+        ]
+        page = {"page": 7, "image":"xyz", "header":"abc", "text":""}
+        n, title, text, lang, warnings, usage = ingest._read_page(page, client, self.tmp, "auto", deadline())
+        self.assertEqual((n, title, lang), (7, "Gym", "en"))
+        self.assertEqual(text, ("Bring towels.\nMembers only.\nStandard | Early 08:15 | Late 16:00\n"
+                                "VIP | Early 09:00 | Late 16:00\nEntry $120 (1-4 people)\nExtra guest $8"))
+        self.assertEqual(warnings, ["Revisar el nombre.", "Confirmar el aforo."])
+        self.assertEqual((usage["inputTokens"], usage["outputTokens"], usage["totalTokens"]), (64, 14, 78))
+        self.assertEqual((usage["tableRetries"], usage["tableRecoveries"]), (1, 1))
+        self.assertEqual(create.call_count, 2)
+        first, second = [c.kwargs for c in create.call_args_list]
+        self.assertNotEqual(first["text"], second["text"])
+        self.assertFalse(second["store"])
+        self.assertNotIn("tools", second)
+        self.assertNotIn("Bring towels", str(second["input"]))
+        self.assertEqual([i["image_url"].split(",")[1] for i in second["input"][0]["content"]
+                          if i["type"] == "input_image"], ["xyz"])
+
+    def test_incomplete_even_if_rectangular_and_failed_repairs_keep_primary_evidence(self):
+        first = SimpleNamespace(output_text="""{"title":"Sauna","language":"es","incomplete_tables":true,
+            "sections":[{"text":"Trae toalla.","columns":["Precio"],"rows":[["$100"]]},
+                        {"text":"","columns":["Incluye"],"rows":[["Sandalias"]]}],
+            "warnings":[]}""", usage={"input_tokens":5})
+        for reply,expected in [
+            (RuntimeError("unavailable"), 5),
+            (SimpleNamespace(output_text="{", usage={"input_tokens":3}), 8),
+            (SimpleNamespace(output_text='{"lines":["Precio $80"],"warnings":[]}',
+                             usage={"input_tokens":3}), 8),
+            (SimpleNamespace(output_text='{"lines":["Precio $100"],"warnings":[]}',
+                             usage={"input_tokens":3}), 8),
+        ]:
+            with self.subTest(reply=reply):
+                client = Mock()
+                create = client.with_options.return_value.responses.create
+                create.side_effect = [first,reply]
+                page = {"page": 3, "image":"xyz", "text":"backup"}
+                _,_,text,_,warnings,usage = ingest._read_page(page, client, self.tmp, "auto", deadline())
+                self.assertEqual(text, "Trae toalla.\nPrecio $100\nIncluye Sandalias")
+                self.assertIn("incompleta", warnings[0])
+                self.assertEqual(usage["inputTokens"], expected)
+                self.assertEqual(usage["tableRetries"], 1)
+                self.assertFalse(usage["tableRecoveries"])
+                self.assertEqual(create.call_count,2)
 
     @patch.object(ingest, "_reader", return_value={"text": "Noche, 25 MXN"})
     @patch.object(ingest, "_visual", side_effect=RuntimeError("model unavailable"))
