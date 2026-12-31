@@ -1,8 +1,8 @@
 {
   "version": 1,
-  "baseline_index_sha256": "a520182da2396095a4143acf60d35b4b3be479ae78dbf8152b75a118262dc093",
+  "baseline_index_sha256": "53547c17fe43f08c201620a030bfef199b8cf5d93b0d03327738892fbd17c530",
   "evidence": "docs/document-evidence.md",
   "human_approval": false,
   "reviewer": "Codex implementation review",
-  "reason": "Validate the clause linking each group range to its base rate, and check name variations across inline and wrapped rate tables."
+  "reason": "Independently verify published policies, rates, schedules and naming uncertainty across translations. Retain only supporting FAQ citations."
 }

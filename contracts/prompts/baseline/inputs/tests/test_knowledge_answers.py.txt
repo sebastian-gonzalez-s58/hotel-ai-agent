@@ -106,6 +106,41 @@ class KnowledgeTests(unittest.TestCase):
                                              citations=[{"source": 2, "lines": [1, 2]}])]
         self.assertFalse(answer_knowledge(search, "en")["answer"])
 
+    def test_copied_description_allows_only_agreed_departures_for_the_named_section(self, model):
+        search = workshop_search()
+        search["query"] = "What times does the weaving class start?"
+        shared = "A painting workshop with a local artist, all materials included and a private gallery visit."
+        weaving, painting = search["documents"]
+        for doc, title in ((weaving, "Weaving"), (painting, "Painting")):
+            doc.update(title=title, language="en", text=f"{shared}\nStart 09:15\nStart 14:30")
+        conflict = proposal(status="CONFLICT", citations=[{"source": 2, "lines": [1, 2, 3]},
+                                                         {"source": 3, "lines": [1, 2, 3]}])
+        answer = "The weaving class starts at 09:15 and 14:30. Need any other details?"
+        reply = proposal(answer=answer, subjectEvidence="weaving",
+                         citations=[{"source": 2, "lines": [2, 3]}])
+        model.side_effect = [conflict, reply, verified()]
+        response = answer_knowledge(search, "en")
+        self.assertEqual(response["answer"], answer)
+        self.assertEqual(response["sourceIds"], [weaving["id"]])
+        self.assertEqual(model.call_count, 3)
+
+        model.reset_mock()
+        painting["text"] = f"{shared}\nStart 09:15\nStart 15:30"
+        model.side_effect = [conflict]
+        response = answer_knowledge(search, "en")
+        self.assertEqual(response["status"], "CONFLICT")
+        self.assertFalse(response["answer"])
+        model.assert_called_once()
+
+        weaving["text"] = f"{shared}\nMon 09:15\nTue 14:30"
+        painting["text"] = f"{shared}\nMon 14:30\nTue 09:15"
+        model.reset_mock()
+        model.side_effect = [conflict]
+        response = answer_knowledge(search, "en")
+        self.assertEqual(response["status"], "CONFLICT")
+        self.assertFalse(response["answer"])
+        model.assert_called_once()
+
     def test_slow_model_attempt_is_bounded_and_still_requires_verification(self, model):
         with patch("app.services.knowledge_answers._timeout", return_value=9), \
              patch("app.services.faq_grounding._timeout", return_value=9), \
@@ -215,6 +250,20 @@ class KnowledgeTests(unittest.TestCase):
         self.assertIn("policy statements", model.call_args_list[2].args[0])
         model.side_effect = [response, rejected] * 2
         self.assertFalse(answer_knowledge(search, "en")["answer"])
+
+    def test_negative_policy_rechecks_subject_and_scope_with_the_provider_line(self, model):
+        search = rag_search("Are electric bikes allowed on the hillside tram?")
+        search["documents"][0].update(language="en", title="Important notes",
+                                      text="Electric bikes are not allowed.\nHillside Tram")
+        answer = "Electric bikes are not allowed on the hillside tram. Can I help further?"
+        model.side_effect = [
+            proposal(answer=answer, subjectEvidence="hillside tram"),
+            verified(sameSubject=False, fullyAnswers=False),
+            proposal(answer=answer, subjectEvidence="hillside tram", citations=[{"source": 2, "lines": [1, 2]}]),
+            verified(),
+        ]
+        self.assertEqual(answer_knowledge(search, "en")["answer"], answer)
+        self.assertEqual(model.call_count, 4)
 
     def test_supplement_does_not_take_the_base_group_interval(self, model):
         search = workshop_search()
@@ -368,8 +417,60 @@ class KnowledgeTests(unittest.TestCase):
     def test_tier_lookup_also_recovers_quantities_written_in_words(self, model):
         model.side_effect = [proposal(status="NO_MATCH"), workshop_answer(), verified()]
         self.assertEqual(answer_knowledge(workshop_search(), "en")["answer"], WORKSHOP)
-        self.assertIn('"wrappedTiers": [{"rateLine": 2, "rangeLine": 3}]', model.call_args.args[0])
+        navigation = json.loads(model.call_args.args[0].splitlines()[-1])["navigation"]
+        self.assertEqual(navigation[0]["wrappedTiers"], [
+            {"rateLine": 2, "rangeLine": 3, "baseAmount": "120", "partyRange": "(1-4 personas)"}
+        ])
         self.assertNotIn("unitBasis", model.call_args.args[0])
+
+    def test_same_tier_on_one_or_two_lines_is_separate_from_the_extra_charge(self, model):
+        search = workshop_search()
+        a, b = search["documents"]
+        a["text"] = "Privada 120 EUR\nCoste | extra | (1-4 personas) | 15 EUR"
+        b["text"] = "Private 120 EUR (1-4 people) Extra guest 15 EUR"
+        conflict = proposal(status="CONFLICT", citations=[{"source": n, "lines": [1]} for n in (2, 3)])
+        model.side_effect = [conflict, workshop_answer(citations=[{"source": 3, "lines": [1]}]),
+                             verified(checkedSections=[2, 3], relationship="TRANSLATIONS")]
+        self.assertEqual(answer_knowledge(search, "en")["answer"], WORKSHOP)
+        hints = json.loads(model.call_args.args[0].splitlines()[-1])["navigation"]
+        for hint in hints:
+            tier, = hint["wrappedTiers"]
+            self.assertEqual((tier["baseAmount"], tier["separateAmount"]), ("120", "15"))
+            self.assertEqual(tier["rateLine"], 1)
+        self.assertEqual([h["wrappedTiers"][0]["rangeLine"] for h in hints], [2, 1])
+
+    def test_different_labels_require_both_descriptions_and_explicit_uncertainty(self, model):
+        search = workshop_search()
+        search["query"] = "Which workshop has a kiln with a glass roof?"
+        a, b = search["documents"]
+        a.update(title="Studio Florina", text="Un taller con horno bajo un techo de vidrio.\n" + a["text"])
+        b.update(title="Studio Floriana", text="The workshop has a kiln under a glass roof.\n" + b["text"])
+        guessed = workshop_answer(answer="It is Studio Floriana. Anything else?",
+                                  citations=[{"source": 3, "lines": [1]}])
+        both = "The descriptions use two names, Studio Florina and Studio Floriana. Want details?"
+        disclosed = workshop_answer(answer=both, citations=[{"source": n, "lines": [1]} for n in (2, 3)])
+        for same, qualified in [(True, True), (False, True), (True, False)]:
+            model.side_effect = [guessed, disclosed, verified(sameDistinctiveDescription=same,
+                                                             namesReportedAsVariantsOnly=qualified)]
+            response = answer_knowledge(search, "en")
+            self.assertEqual(response["answer"], both if same and qualified else "")
+        model.side_effect = [guessed, workshop_answer(answer=both, citations=[{"source": 3, "lines": [1]}])]
+        self.assertFalse(answer_knowledge(search, "en")["answer"])
+        search["query"] = "Is Studio Florina the correct name?"
+        model.side_effect = [guessed, disclosed]
+        self.assertFalse(answer_knowledge(search, "en")["answer"])
+
+    def test_translated_typo_can_get_an_agreed_price_without_name_substitution(self, model):
+        search = workshop_search()
+        search["query"] = "How much for a private cermic leson?"
+        a, b = search["documents"]
+        a.update(title="Studio Ceramica")
+        b.update(title="Studio Ceramics")
+        wrong = workshop_answer(answer="Studio Ceramics is 120 EUR. Anything else?")
+        corrected = "Private lessons cost 120 EUR for 1-4 people. Anything else?"
+        model.side_effect = [wrong, workshop_answer(answer=corrected), verified()]
+        self.assertEqual(answer_knowledge(search, "en")["answer"], corrected)
+        self.assertEqual(model.call_count, 3)
 
     def test_schedule_reselection_must_quote_every_printed_time(self, model):
         search = rag_search("When are the guided walks?")
@@ -567,13 +668,48 @@ class KnowledgeTests(unittest.TestCase):
     def test_multiple_claims_include_all_sources_and_competing_revisions(self, model):
         search = rag_search("What does a private boat cost? When does the pool close?")
         model.side_effect = [proposal(citations=[{"source": 1, "lines": [1]}, {"source": 2, "lines": [1]}],
-                                      answer="The pool closes at 22:00. " + REPLY), verified()]
+                                      answer="The pool closes at 22:00. " + REPLY),
+                             verified(requiredFaqSources=[1])]
         request = request_for(search)
         snapshot, _ = resolve_rag_faq(request, search, time.perf_counter())
         self.assertEqual(restore_rag_faq(request, search, snapshot)["knowledgeSourceIds"],
                          [search["documents"][0]["id"], SOURCE_ID])
         search["documents"][0]["versionId"] = str(uuid4())
         self.assertIsNone(restore_rag_faq(request, search, snapshot))
+
+    def test_unrelated_faq_is_removed_from_document_citations(self, model):
+        search = rag_search()
+        model.side_effect = [proposal(citations=[{"source": 1, "lines": [1]}, {"source": 2, "lines": [1]}]),
+                             verified(requiredFaqSources=[])]
+        response = answer_knowledge(search, "en")
+        self.assertEqual(response["answer"], REPLY)
+        self.assertEqual(response["sourceIds"], [search["documents"][0]["id"]])
+
+    def test_stripping_a_spurious_faq_cannot_bypass_a_followup_subject(self, model):
+        search = workshop_search()
+        search["documents"][0].update(title="Weaving", language="en", text="Group 40 EUR")
+        search["query"] = "And the group price?"
+        model.side_effect = [
+            proposal(answer="Group weaving costs 40 EUR. Need help?", subjectEvidence="pottery",
+                     citations=[{"source": 1, "lines": [1]}, {"source": 2, "lines": [1]}]),
+            verified(requiredFaqSources=[]),
+        ]
+        result = answer_knowledge(search, "en", "Are there pottery workshops?")
+        self.assertEqual(result["status"], "NEEDS_CLARIFICATION")
+        self.assertFalse(result["answer"])
+
+    def test_removing_an_irrelevant_faq_cannot_leave_an_unsupported_number(self, model):
+        search = rag_search("When does the observatory open and close?")
+        search["documents"][0].update(language="en", title="Observatory", text="The observatory opens at 09:30.")
+        model.side_effect = [
+            proposal(answer="The observatory opens at 09:30 and closes at 22:00. Need details?",
+                     subjectEvidence="observatory", citations=[{"source": 1, "lines": [1]},
+                                                               {"source": 2, "lines": [1]}]),
+            verified(requiredFaqSources=[]),
+        ]
+        response = answer_knowledge(search, "en")
+        self.assertFalse(response["answer"])
+        self.assertEqual(model.call_count, 2)
 
     def test_conflicts_report_both_sources_without_answering(self, model):
         search = rag_search()
