@@ -1,0 +1,70 @@
+{
+  "purpose": "V2_KNOWLEDGE_VERIFICATION",
+  "response_schema": {
+    "additionalProperties": false,
+    "properties": {
+      "confidence": {
+        "maximum": 1,
+        "minimum": 0,
+        "title": "Confidence",
+        "type": "number"
+      },
+      "conflictingSources": {
+        "items": {
+          "type": "integer"
+        },
+        "maxItems": 8,
+        "title": "Conflictingsources",
+        "type": "array"
+      },
+      "correctLanguage": {
+        "title": "Correctlanguage",
+        "type": "boolean"
+      },
+      "fullyAnswers": {
+        "title": "Fullyanswers",
+        "type": "boolean"
+      },
+      "hasBriefHelpOffer": {
+        "title": "Hasbriefhelpoffer",
+        "type": "boolean"
+      },
+      "naturalAndNonredundant": {
+        "title": "Naturalandnonredundant",
+        "type": "boolean"
+      },
+      "noConflictingSources": {
+        "title": "Noconflictingsources",
+        "type": "boolean"
+      },
+      "preservesNegations": {
+        "title": "Preservesnegations",
+        "type": "boolean"
+      },
+      "sameSubject": {
+        "title": "Samesubject",
+        "type": "boolean"
+      },
+      "supported": {
+        "title": "Supported",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "supported",
+      "sameSubject",
+      "fullyAnswers",
+      "noConflictingSources",
+      "preservesNegations",
+      "correctLanguage",
+      "naturalAndNonredundant",
+      "hasBriefHelpOffer",
+      "confidence",
+      "conflictingSources"
+    ],
+    "title": "Verification",
+    "type": "object"
+  },
+  "response_schema_name": "v2_knowledge_verification",
+  "strict_schema": true
+}
