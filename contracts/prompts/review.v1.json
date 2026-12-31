@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "baseline_index_sha256": "7541cc424d2994b4ec5387aa15797b7360a51038007fbb2dc8c160eaec79ab3a",
+  "baseline_index_sha256": "185884e7de613555331b02e900698f43b7616b7802fde993695dd1c0e3043745",
   "evidence": "docs/document-evidence.md",
   "human_approval": false,
   "reviewer": "Codex implementation review",
